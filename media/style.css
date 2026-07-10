@@ -1,0 +1,284 @@
+html, body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--vscode-editor-background);
+  color: var(--vscode-editor-foreground);
+  font-family: var(--vscode-font-family);
+}
+
+/* ── floating panels ──────────────────────────────────────────────────── */
+
+.panel {
+  position: absolute;
+  z-index: 3;
+  display: none;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 6px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--vscode-editor-background) 78%, transparent);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+body.has-graph .panel { display: flex; }
+.panel.vert { flex-direction: column; }
+
+.panel .handle {
+  cursor: grab;
+  opacity: 0.45;
+  font-size: 11px;
+  padding: 2px 3px;
+  user-select: none;
+  touch-action: none;
+}
+.panel .handle:hover { opacity: 0.9; }
+
+.panel button,
+#empty button {
+  font-size: 11px;
+  padding: 3px 8px;
+  color: var(--vscode-button-secondaryForeground, var(--vscode-editor-foreground));
+  background: var(--vscode-button-secondaryBackground, transparent);
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.panel button.icon {
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1;
+}
+.panel button.caret {
+  width: 16px;
+  margin-left: -2px;
+  font-size: 9px;
+}
+.panel button:hover,
+#empty button:hover {
+  background: var(--vscode-button-secondaryHoverBackground, rgba(128, 128, 128, 0.15));
+}
+.panel button.on {
+  background: var(--vscode-button-background, #0e639c);
+  color: var(--vscode-button-foreground, #fff);
+  border-color: transparent;
+}
+
+#rescan.spin #rescanIcon {
+  display: inline-block;
+  animation: flowlens-spin 0.9s linear infinite;
+}
+
+/* ── menus ────────────────────────────────────────────────────────────── */
+
+.menu {
+  position: absolute;
+  z-index: 4;
+  min-width: 168px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--vscode-menu-background, var(--vscode-editor-background));
+  color: var(--vscode-menu-foreground, var(--vscode-editor-foreground));
+  border: 1px solid var(--vscode-menu-border, var(--vscode-panel-border, rgba(128, 128, 128, 0.35)));
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  font-size: 11px;
+}
+
+.menu-label {
+  opacity: 0.6;
+  margin: 6px 0 4px;
+  text-transform: uppercase;
+  font-size: 9px;
+  letter-spacing: 0.06em;
+}
+.menu-label:first-child { margin-top: 0; }
+
+.seg {
+  display: flex;
+  gap: 0;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  border-radius: 5px;
+  overflow: hidden;
+}
+.seg button {
+  flex: 1;
+  font-size: 11px;
+  padding: 4px 6px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.seg button + button { border-left: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35)); }
+.seg button.on {
+  background: var(--vscode-button-background, #0e639c);
+  color: var(--vscode-button-foreground, #fff);
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
+  cursor: pointer;
+}
+
+.menu-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font-size: 11px;
+  padding: 5px 8px;
+  margin: 1px 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.menu-item:hover {
+  background: var(--vscode-menu-selectionBackground, rgba(128, 128, 128, 0.2));
+  color: var(--vscode-menu-selectionForeground, inherit);
+}
+
+.menu-divider {
+  height: 1px;
+  margin: 8px -8px 4px;
+  background: var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
+}
+
+/* ── states ───────────────────────────────────────────────────────────── */
+
+#empty {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  text-align: center;
+  padding: 0 16px;
+  opacity: 0.85;
+}
+#empty p { margin: 2px 0; font-size: 12px; }
+#empty button { margin-top: 10px; }
+
+#status {
+  height: 100%;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 12px;
+  opacity: 0.85;
+}
+
+.spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  border-top-color: var(--vscode-focusBorder, #007acc);
+  border-radius: 50%;
+  animation: flowlens-spin 0.9s linear infinite;
+}
+
+@keyframes flowlens-spin {
+  to { transform: rotate(360deg); }
+}
+
+#canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+}
+#canvas:active { cursor: grabbing; }
+
+/* ── nodes ────────────────────────────────────────────────────────────── */
+
+.node-box {
+  fill: var(--vscode-editor-background);
+  stroke: var(--vscode-editor-foreground);
+  stroke-width: 1.6;
+}
+/* root = current centre of the arrangement (thick outline) */
+.node.root .node-box {
+  stroke-width: 2.6;
+}
+/* active = the screen whose file is open in the editor (blue outline) */
+.node.active .node-box {
+  stroke: var(--vscode-focusBorder, #007acc);
+  stroke-width: 2.4;
+}
+.node.pseudo .node-box {
+  stroke-dasharray: 5 4;
+  opacity: 0.75;
+}
+/* unresolved = navigation target with no discovered screen registration */
+.node.unresolved .node-box {
+  stroke-dasharray: 2 3;
+  opacity: 0.8;
+}
+.node.unresolved .node-label {
+  opacity: 0.8;
+  font-style: italic;
+}
+.node.expandable { cursor: pointer; }
+.node:not(.expandable) { cursor: default; }
+
+.node-label {
+  fill: var(--vscode-editor-foreground);
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 13px;
+  text-anchor: middle;
+  pointer-events: none;
+  user-select: none;
+}
+
+.badge circle {
+  fill: var(--vscode-badge-background, #4d4d4d);
+}
+.badge text {
+  fill: var(--vscode-badge-foreground, #fff);
+  font-size: 10px;
+  text-anchor: middle;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* ── edges ────────────────────────────────────────────────────────────── */
+
+.edge {
+  fill: none;
+  stroke: var(--vscode-editor-foreground);
+  stroke-width: 1.5;
+  opacity: 0.85;
+}
+.edge.synthetic {
+  stroke-dasharray: 6 4;
+  opacity: 0.6;
+}
+.arrowhead {
+  fill: none;
+  stroke: var(--vscode-editor-foreground);
+  stroke-width: 1.5;
+}
+
+.edge-label {
+  fill: var(--vscode-descriptionForeground, var(--vscode-editor-foreground));
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 11px;
+  text-anchor: middle;
+  user-select: none;
+  paint-order: stroke;
+  stroke: var(--vscode-editor-background);
+  stroke-width: 5px;
+  stroke-linejoin: round;
+}
+.edge-label.clickable { cursor: pointer; }
+.edge-label.clickable:hover { fill: var(--vscode-textLink-foreground, #3794ff); }

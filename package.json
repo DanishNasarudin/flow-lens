@@ -1,0 +1,231 @@
+{
+  "name": "flow-lens",
+  "displayName": "Flow Lens",
+  "description": "Find All Flows — visualize screen navigation graphs (React Navigation and beyond) as an expandable node diagram.",
+  "version": "0.1.0",
+  "publisher": "DanishNasarudin",
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/DanishNasarudin/flow-lens.git"
+  },
+  "bugs": {
+    "url": "https://github.com/DanishNasarudin/flow-lens/issues"
+  },
+  "galleryBanner": {
+    "color": "#0D1117",
+    "theme": "dark"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "react-navigation",
+    "navigation",
+    "flow",
+    "graph",
+    "screens",
+    "react-native"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "flowLens.findAllFlows",
+        "title": "Find All Flows",
+        "category": "Flow Lens"
+      },
+      {
+        "command": "flowLens.refresh",
+        "title": "Rescan Workspace",
+        "category": "Flow Lens",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "flowLens.openPanel",
+        "title": "Open Flow Graph Panel",
+        "category": "Flow Lens"
+      },
+      {
+        "command": "flowLens.checkForUpdates",
+        "title": "Check for Updates",
+        "category": "Flow Lens"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "flowLens.findAllFlows",
+          "when": "editorLangId =~ /typescript|typescriptreact|javascript|javascriptreact/",
+          "group": "navigation@9"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "flowLens.refresh",
+          "when": "view == flowLens.flowView",
+          "group": "navigation"
+        }
+      ]
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "flowLens",
+          "title": "Flow Lens",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "flowLens": [
+        {
+          "type": "webview",
+          "id": "flowLens.flowView",
+          "name": "Flow Graph"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Flow Lens",
+      "properties": {
+        "flowLens.adapter": {
+          "type": "string",
+          "enum": [
+            "react-navigation"
+          ],
+          "default": "react-navigation",
+          "description": "Navigation library adapter used to detect screens and navigation calls."
+        },
+        "flowLens.arrowStyle": {
+          "type": "string",
+          "enum": [
+            "curved",
+            "sharp",
+            "elbow"
+          ],
+          "default": "curved",
+          "description": "Arrow rendering style in the flow graph."
+        },
+        "flowLens.crossingArcs": {
+          "type": "boolean",
+          "default": true,
+          "description": "Draw a small arc (hop) where arrows cross each other. Applies to sharp and elbow arrow styles."
+        },
+        "flowLens.autoArrange": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically re-layer nodes on expand so arrows flow in one direction and don't route under nodes."
+        },
+        "flowLens.orientation": {
+          "type": "string",
+          "enum": [
+            "horizontal",
+            "vertical"
+          ],
+          "default": "horizontal",
+          "description": "Flow direction of the graph layout."
+        },
+        "flowLens.autoUpdate": {
+          "type": "string",
+          "enum": [
+            "prompt",
+            "auto",
+            "off"
+          ],
+          "default": "prompt",
+          "markdownDescription": "Flow Lens is distributed via GitHub Releases, so VS Code cannot auto-update it. `prompt`: notify when a new version is available. `auto`: download and install updates silently, then offer a reload. `off`: never check."
+        },
+        "flowLens.focusMode": {
+          "type": "boolean",
+          "default": false,
+          "description": "Focus mode: the graph follows the active file — the corresponding screen node is kept centred, re-rooting the canvas when you switch to a screen that is not currently shown."
+        },
+        "flowLens.openIn": {
+          "type": "string",
+          "enum": [
+            "panel",
+            "sidebar",
+            "both"
+          ],
+          "default": "panel",
+          "description": "Where 'Find All Flows' opens the graph."
+        },
+        "flowLens.navigationFunctions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "navigate",
+            "push",
+            "replace",
+            "popTo",
+            "jumpTo"
+          ],
+          "description": "Function names treated as navigation calls that take a target screen as first argument. Extend this for custom wrappers (e.g. goToScreen)."
+        },
+        "flowLens.strictNavigationFunctions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "push",
+            "replace",
+            "pop"
+          ],
+          "markdownDescription": "Function names that are also common JavaScript methods (`array.push`, `string.replace`, `array.pop`). These only count as navigation when called on a navigation-like receiver (identifier containing `nav`/`router`) or when the target is a known screen name."
+        },
+        "flowLens.backFunctions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "goBack",
+            "pop",
+            "popToTop"
+          ],
+          "description": "Function names treated as back-navigation calls (no explicit target). Edges are synthesized to screens that navigate into the current screen."
+        },
+        "flowLens.screenPatterns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "Extra regex patterns for screen registration, using named capture groups `(?<name>...)` and optionally `(?<component>...)`. Applied in addition to the adapter's built-in detection."
+        },
+        "flowLens.exclude": {
+          "type": "string",
+          "default": "{**/node_modules/**,**/dist/**,**/build/**,**/.next/**,**/coverage/**,**/*.test.*,**/*.spec.*}",
+          "description": "Glob of files excluded from scanning."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "node esbuild.js",
+    "watch": "node esbuild.js --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "node test/run.mjs",
+    "package": "vsce package --no-dependencies",
+    "vscode:prepublish": "npm run compile"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.0.0",
+    "esbuild": "^0.21.0",
+    "typescript": "^5.4.0"
+  }
+}

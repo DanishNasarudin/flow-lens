@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="lens" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4FC3F7"/>
+      <stop offset="1" stop-color="#1565C0"/>
+    </linearGradient>
+  </defs>
+  <!-- background -->
+  <rect width="256" height="256" rx="56" fill="#0D1117"/>
+  <!-- lens ring -->
+  <circle cx="120" cy="120" r="78" fill="none" stroke="url(#lens)" stroke-width="12"/>
+  <!-- lens handle -->
+  <line x1="176" y1="176" x2="218" y2="218" stroke="url(#lens)" stroke-width="18" stroke-linecap="round"/>
+  <!-- flow inside the lens: root node -->
+  <rect x="66" y="104" width="46" height="30" rx="9" fill="none" stroke="#E3F2FD" stroke-width="7"/>
+  <!-- branch nodes -->
+  <rect x="138" y="62" width="46" height="30" rx="9" fill="none" stroke="#90CAF9" stroke-width="7"/>
+  <rect x="138" y="146" width="46" height="30" rx="9" fill="none" stroke="#90CAF9" stroke-width="7"/>
+  <!-- curved flow arrows -->
+  <path d="M112 112 C 128 112, 124 77, 138 77" stroke="#E3F2FD" stroke-width="7" fill="none" stroke-linecap="round"/>
+  <path d="M112 126 C 128 126, 124 161, 138 161" stroke="#E3F2FD" stroke-width="7" fill="none" stroke-linecap="round"/>
+  <!-- arrowheads -->
+  <path d="M132 70 L 140 77 L 132 84" stroke="#E3F2FD" stroke-width="7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M132 154 L 140 161 L 132 168" stroke="#E3F2FD" stroke-width="7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

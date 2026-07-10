@@ -1,0 +1,12 @@
+.vscode/**
+.github/**
+node_modules/**
+src/**
+test/**
+docs/**
+dist-test/**
+assets/logo.svg
+esbuild.js
+tsconfig.json
+**/*.map
+.gitignore
