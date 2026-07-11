@@ -565,7 +565,8 @@
         ? '\n⚠ no screen registration found for this navigation target —\nif it is a real screen, add a flowLens.screenPatterns entry'
         : '') +
       (hidden > 0 ? `\n${hidden} hidden connection${hidden > 1 ? 's' : ''} — click to expand` : '') +
-      (meta.file ? '\ndrag to move · ⇧+click to select · ⌘/ctrl+click to open file' : '\ndrag to move · ⇧+click to select');
+      '\n⌥+click or F = focus · ⇧+click = select' +
+      (meta.file ? ' · ⌘/ctrl+click = open file' : '');
   }
 
   function setActive(ids) {
@@ -674,7 +675,14 @@
         render();
         return;
       }
+      if (ev.altKey) {
+        focusOnNode(id);
+        return;
+      }
       if ((ev.metaKey || ev.ctrlKey) && meta.file) {
+        // Opening a file is the moment focus mode would yank the canvas —
+        // the user is leaving the graph on purpose, so stand down.
+        disableFocusMode('you opened a file');
         setActive([id]); // optimistic; the extension confirms via 'active'
         vscode.postMessage({ type: 'open', file: meta.file });
         return;
@@ -702,6 +710,7 @@
     }
     const labelEl = p.target.closest ? p.target.closest('.edge-label.clickable') : null;
     if (labelEl) {
+      disableFocusMode('you opened a call site');
       vscode.postMessage({
         type: 'open',
         file: labelEl.getAttribute('data-file'),
@@ -718,22 +727,64 @@
   svg.addEventListener('pointerup', endPointer);
   svg.addEventListener('pointercancel', endPointer);
 
+  /** Node currently under the pointer, for keyboard shortcuts. */
+  let hoverId;
+  svg.addEventListener('pointerover', (ev) => {
+    const n = /** @type {Element} */ (ev.target).closest?.('.node');
+    hoverId = n ? n.getAttribute('data-id') : undefined;
+  });
+  svg.addEventListener('pointerleave', () => (hoverId = undefined));
+
   window.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape' && selection.size) {
       selection = new Set();
       render();
+      return;
+    }
+    // F while hovering a node = focus on it (same as ⌥+click / right-click menu)
+    if ((ev.key === 'f' || ev.key === 'F') && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+      if (hoverId && uiState === 'graph') focusOnNode(hoverId);
     }
   });
 
-  svg.addEventListener('wheel', (ev) => {
-    ev.preventDefault();
-    const factor = ev.deltaY < 0 ? 1.1 : 1 / 1.1;
+  function focusOnNode(id) {
+    closeMenus();
+    resetTo(id);
+  }
+
+  let snackTimer;
+  function showSnack(msg) {
+    const el = byId('snackbar');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(snackTimer);
+    snackTimer = setTimeout(() => el.classList.remove('show'), 3500);
+  }
+
+  function disableFocusMode(reason) {
+    if (!focusMode) return;
+    focusMode = false;
+    persist('focusMode', false);
+    syncControls();
+    showSnack(`Focus mode turned off — ${reason}. Click ◎ to re-enable.`);
+  }
+
+  function zoomBy(factor, cx, cy) {
     const next = Math.min(3, Math.max(0.1, view.scale * factor));
     const k = next / view.scale;
-    view.x = ev.clientX - (ev.clientX - view.x) * k;
-    view.y = ev.clientY - (ev.clientY - view.y) * k;
+    view.x = cx - (cx - view.x) * k;
+    view.y = cy - (cy - view.y) * k;
     view.scale = next;
     applyView();
+  }
+
+  svg.addEventListener('wheel', (ev) => {
+    ev.preventDefault();
+    // Exponential in the gesture delta: trackpads emit many tiny deltas, so
+    // a fixed 10%-per-event zoom raced away. Pinch (ctrlKey) gets a stronger
+    // coefficient because its deltas are small.
+    const factor = Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.01 : 0.0022));
+    zoomBy(factor, ev.clientX, ev.clientY);
   }, { passive: false });
 
   // ── floating panels: drag + dock to any side ─────────────────────────────
@@ -864,10 +915,8 @@
   });
 
   byId('ctxFocus').addEventListener('click', () => {
-    closeMenus();
     if (ctxNodeId === undefined) return;
-    // collapse the canvas to just this node's connections
-    resetTo(ctxNodeId);
+    focusOnNode(ctxNodeId);
   });
   byId('ctxOpen').addEventListener('click', () => {
     closeMenus();
@@ -944,12 +993,18 @@
     if (focusMode) followActive();
   });
 
+  byId('zoomOut').addEventListener('click', () => zoomBy(1 / 1.3, svg.clientWidth / 2, svg.clientHeight / 2));
+  byId('zoomIn').addEventListener('click', () => zoomBy(1.3, svg.clientWidth / 2, svg.clientHeight / 2));
   byId('gapMinus').addEventListener('click', () => setSpacing(spacing - 0.25));
   byId('gapPlus').addEventListener('click', () => setSpacing(spacing + 0.25));
   byId('fit').addEventListener('click', () => fit());
-  // right-click → "Focus on this node" covers re-rooting on any node, so
-  // reset simply returns to the Find All Flows starting point.
-  byId('reset').addEventListener('click', () => resetTo(root));
+  byId('rearrange').addEventListener('click', () => {
+    manual = new Map(); // dragged pins are the whole point of re-arranging
+    arrange();
+    layout();
+    render();
+    fit();
+  });
   byId('rescanItem').addEventListener('click', () => {
     closeMenus();
     vscode.postMessage({ type: 'refresh' });

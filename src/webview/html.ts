@@ -35,10 +35,18 @@ export function graphHtml(webview: vscode.Webview, extensionUri: vscode.Uri): st
 
   <div id="panelArrange" class="panel">
     <span class="handle" title="Drag to dock this panel on any side">⠿</span>
-    <button id="gapMinus" class="icon" title="Decrease node spacing">−</button>
-    <button id="gapPlus" class="icon" title="Increase node spacing">+</button>
+    <span class="grp">
+      <span class="grp-label" title="Zoom">🔍</span>
+      <button id="zoomOut" class="icon" title="Zoom out">−</button>
+      <button id="zoomIn" class="icon" title="Zoom in">+</button>
+    </span>
+    <span class="grp">
+      <span class="grp-label" title="Node spacing">↔</span>
+      <button id="gapMinus" class="icon" title="Decrease node spacing">−</button>
+      <button id="gapPlus" class="icon" title="Increase node spacing">+</button>
+    </span>
     <button id="fit" class="icon" title="Fit graph to view">⛶</button>
-    <button id="reset" class="icon" title="Reset — collapse back to the first node (Find All Flows). Right-click any node to focus on it instead.">↺</button>
+    <button id="rearrange" class="icon" title="Re-arrange nodes automatically (clears dragged positions, keeps expansion)">⇄</button>
   </div>
 
   <div id="viewMenu" class="menu" hidden>
@@ -59,9 +67,11 @@ export function graphHtml(webview: vscode.Webview, extensionUri: vscode.Uri): st
   </div>
 
   <div id="nodeMenu" class="menu" hidden>
-    <button class="menu-item" id="ctxFocus">Focus on this node</button>
-    <button class="menu-item" id="ctxOpen">Open file</button>
+    <button class="menu-item" id="ctxFocus">Focus on this node <span class="menu-hint">⌥+click · F</span></button>
+    <button class="menu-item" id="ctxOpen">Open file <span class="menu-hint">⌘+click</span></button>
   </div>
+
+  <div id="snackbar"></div>
 
   <script nonce="${nonce}" src="${scriptUri}"></script>
 </body>

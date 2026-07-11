@@ -36,6 +36,22 @@ body.has-graph .panel { display: flex; }
 }
 .panel .handle:hover { opacity: 0.9; }
 
+.grp {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 3px;
+  border-radius: 6px;
+  background: rgba(128, 128, 128, 0.08);
+}
+.panel.vert .grp { flex-direction: column; }
+.grp-label {
+  font-size: 10px;
+  opacity: 0.6;
+  user-select: none;
+  padding: 0 1px;
+}
+
 .panel button,
 #empty button {
   font-size: 11px;
@@ -151,6 +167,32 @@ body.has-graph .panel { display: flex; }
   margin: 8px -8px 4px;
   background: var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
 }
+
+.menu-hint {
+  float: right;
+  opacity: 0.5;
+  font-size: 9px;
+  margin-left: 12px;
+}
+
+#snackbar {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  max-width: 80%;
+  padding: 6px 14px;
+  border-radius: 6px;
+  font-size: 11px;
+  background: var(--vscode-menu-background, var(--vscode-editor-background));
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  transition: opacity 0.2s;
+  pointer-events: none;
+}
+#snackbar.show { opacity: 1; }
 
 /* ── states ───────────────────────────────────────────────────────────── */
 
