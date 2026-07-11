@@ -20,6 +20,12 @@ export function graphHtml(webview: vscode.Webview, extensionUri: vscode.Uri): st
     <p>No flow yet.</p>
     <p>Open a screen file and run <strong>Find All Flows</strong> (right-click menu or command palette).</p>
     <button id="findFlows">Find All Flows</button>
+    <div id="pickWrap" hidden>
+      <p class="muted">…or pick a screen to start from:</p>
+      <select id="rootPick">
+        <option value="">— choose a screen —</option>
+      </select>
+    </div>
   </div>
   <div id="status">
     <span class="spinner"></span>
@@ -36,17 +42,23 @@ export function graphHtml(webview: vscode.Webview, extensionUri: vscode.Uri): st
   <div id="panelArrange" class="panel">
     <span class="handle" title="Drag to dock this panel on any side">⠿</span>
     <span class="grp">
-      <span class="grp-label" title="Zoom">🔍</span>
-      <button id="zoomOut" class="icon" title="Zoom out">−</button>
-      <button id="zoomIn" class="icon" title="Zoom in">+</button>
+      <button id="histBack" class="icon" title="Undo last graph action (⌘Z)" disabled>◀</button>
+      <button id="histFwd" class="icon" title="Redo (⇧⌘Z)" disabled>▶</button>
     </span>
     <span class="grp">
       <span class="grp-label" title="Node spacing">↔</span>
       <button id="gapMinus" class="icon" title="Decrease node spacing">−</button>
       <button id="gapPlus" class="icon" title="Increase node spacing">+</button>
     </span>
-    <button id="fit" class="icon" title="Fit graph to view">⛶</button>
     <button id="rearrange" class="icon" title="Re-arrange nodes automatically (clears dragged positions, keeps expansion)">⇄</button>
+  </div>
+
+  <div id="panelZoom" class="panel">
+    <span class="handle" title="Drag to dock this panel on any side">⠿</span>
+    <span class="grp-label" title="Zoom">🔍</span>
+    <button id="zoomOut" class="icon" title="Zoom out">−</button>
+    <button id="zoomIn" class="icon" title="Zoom in">+</button>
+    <button id="fit" class="icon" title="Fit graph to view">⛶</button>
   </div>
 
   <div id="viewMenu" class="menu" hidden>

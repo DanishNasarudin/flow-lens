@@ -23,7 +23,7 @@ Flow Lens is distributed via **GitHub Releases** (not the marketplace):
 
 1. Open a screen component file in a React Navigation project.
 2. Right-click → **Find All Flows** (also in the Command Palette).
-3. The graph opens with that screen centred: screens it navigates to branch **right**, screens that navigate into it branch **left**. `goBack`/`pop` targets are synthesized (dashed arrows) from incoming flows.
+3. The graph opens in the **Flow Lens sidebar** (pop it into a tab with the ↗ title-bar button) with that screen centred: screens it navigates to branch **right**, screens that navigate into it branch **left**. `goBack`/`pop` targets are synthesized (dashed arrows) from incoming flows.
 
 | Interaction | Effect |
 | --- | --- |
@@ -42,7 +42,7 @@ Two pills float over the canvas — drag the `⠿` handle to dock either one on 
 
 - **View ▾** — arrow style (curved / sharp / rounded elbow), crossing arcs (hops where arrows cross), auto-arrange, horizontal / vertical layout, and a quiet *Rescan workspace* item.
 - **◎ Focus mode** — the graph follows your active file at your current zoom; switching to a screen not on the canvas re-roots the graph onto it.
-- **Arrange pill** — `−`/`+` node spacing, `⛶` fit, `↺` reset with a `▾` menu (reset to *last expanded* or *first* node).
+- **Arrange pill** — `◀ ▶` undo/redo (⌘Z / ⇧⌘Z), `↔ −/+` node spacing, `⇄` re-arrange, and a `🔍 −/+ ⛶` zoom/fit group. Right-click any node (or ⌥+click / hover+F) to focus the canvas on just its connections.
 
 ### Nodes with a fine dashed border
 
@@ -57,7 +57,6 @@ These are **unresolved**: a navigation target with no discovered screen registra
 | `flowLens.strictNavigationFunctions` | Names that are also everyday JS (`array.push`, `string.replace`). Only counted on a nav-like receiver or with a known screen target. |
 | `flowLens.screenPatterns` | Extra screen-registration regexes with `(?<name>…)` / `(?<component>…)` named groups. |
 | `flowLens.arrowStyle` / `crossingArcs` / `autoArrange` / `orientation` / `focusMode` | Graph rendering & behaviour (all editable from the View ▾ menu too). |
-| `flowLens.openIn` | Open the graph in the editor `panel`, the `sidebar`, or `both`. |
 | `flowLens.autoUpdate` | `prompt` (default) / `auto` (silent) / `off`. |
 | `flowLens.exclude` | Glob excluded from scanning. |
 

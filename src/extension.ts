@@ -15,15 +15,13 @@ export function activate(context: vscode.ExtensionContext): void {
     ),
 
     vscode.commands.registerCommand('flowLens.findAllFlows', async () => {
-      const openIn = vscode.workspace.getConfiguration('flowLens').get<string>('openIn') ?? 'panel';
-      // Open surfaces first so they are attached when the graph broadcasts.
-      if (openIn === 'panel' || openIn === 'both') {
-        openFlowPanel(context.extensionUri, controller);
-      }
-      if (openIn === 'sidebar' || openIn === 'both') {
-        await vscode.commands.executeCommand('flowLens.flowView.focus');
-      }
-      await controller.findFlows(vscode.window.activeTextEditor);
+      // Capture the editor before the sidebar steals focus.
+      const editor = vscode.window.activeTextEditor;
+      // Always render in the sidebar (like Find All References) — this also
+      // flips the activity bar to Flow Lens if another sidebar is showing.
+      // The tab view is opened explicitly via the ↗ button.
+      await vscode.commands.executeCommand('flowLens.flowView.focus');
+      await controller.findFlows(editor);
     }),
 
     vscode.commands.registerCommand('flowLens.openPanel', () => {

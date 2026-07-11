@@ -209,6 +209,22 @@ body.has-graph .panel { display: flex; }
 }
 #empty p { margin: 2px 0; font-size: 12px; }
 #empty button { margin-top: 10px; }
+#empty .muted { opacity: 0.6; margin-top: 14px; }
+#rootPick {
+  margin-top: 4px;
+  max-width: 90%;
+  font-size: 11px;
+  padding: 3px 6px;
+  color: var(--vscode-editor-foreground);
+  background: var(--vscode-dropdown-background, var(--vscode-editor-background));
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  border-radius: 4px;
+}
+
+.panel button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
 
 #status {
   height: 100%;

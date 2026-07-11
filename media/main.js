@@ -90,6 +90,67 @@
 
   // ── graph state ───────────────────────────────────────────────────────────
 
+  // ── history (undo/redo of graph-mutating actions) ────────────────────────
+
+  const HISTORY_MAX = 50;
+  let undoStack = [];
+  let redoStack = [];
+
+  function snapshot() {
+    return {
+      levels: [...levels],
+      visible: [...visible],
+      expanded: [...expanded],
+      manual: [...manual],
+      focusId,
+      spacing,
+    };
+  }
+
+  /** Record the given (or current) state as undoable; clears the redo branch. */
+  function pushHistory(snap) {
+    undoStack.push(snap ?? snapshot());
+    if (undoStack.length > HISTORY_MAX) undoStack.shift();
+    redoStack = [];
+    updateHistoryButtons();
+  }
+
+  function restore(s) {
+    const alive = (id) => nodeById.has(id);
+    levels = new Map(s.levels.filter(([id]) => alive(id)));
+    visible = new Set(s.visible.filter(alive));
+    expanded = new Set(s.expanded.filter(alive));
+    manual = new Map(s.manual.filter(([id]) => alive(id)));
+    focusId = alive(s.focusId) ? s.focusId : root;
+    spacing = s.spacing;
+    layout();
+    render();
+    updateHistoryButtons();
+  }
+
+  function historyBack() {
+    if (!undoStack.length) return;
+    redoStack.push(snapshot());
+    restore(undoStack.pop());
+  }
+
+  function historyForward() {
+    if (!redoStack.length) return;
+    undoStack.push(snapshot());
+    restore(redoStack.pop());
+  }
+
+  function clearHistory() {
+    undoStack = [];
+    redoStack = [];
+    updateHistoryButtons();
+  }
+
+  function updateHistoryButtons() {
+    byId('histBack').disabled = !undoStack.length;
+    byId('histFwd').disabled = !redoStack.length;
+  }
+
   /** Collapse everything and re-root the canvas at `target`. */
   function resetTo(target, opts) {
     if (target === undefined || !nodeById.has(target)) target = root;
@@ -629,7 +690,7 @@
       const id = nodeEl.getAttribute('data-id');
       const r = pos.get(id);
       if (!r) return;
-      pointer = { mode: 'node', id, startX: ev.clientX, startY: ev.clientY, baseX: r.x, baseY: r.y, moved: false, target };
+      pointer = { mode: 'node', id, startX: ev.clientX, startY: ev.clientY, baseX: r.x, baseY: r.y, moved: false, target, preDrag: snapshot() };
     } else {
       pointer = { mode: 'pan', startX: ev.clientX, startY: ev.clientY, baseX: view.x, baseY: view.y, moved: false, target };
     }
@@ -660,7 +721,11 @@
     if (!pointer) return;
     const p = pointer;
     pointer = null;
-    if (p.moved || ev.type === 'pointercancel') return;
+    if (p.moved || ev.type === 'pointercancel') {
+      // a completed node drag is an undoable action
+      if (p.mode === 'node' && p.moved && p.preDrag) pushHistory(p.preDrag);
+      return;
+    }
 
     // A press without movement is a click — dispatch by what was pressed.
     const nodeEl = p.target.closest ? p.target.closest('.node') : null;
@@ -688,6 +753,7 @@
         return;
       }
       if (hiddenNeighborCount(id) > 0) {
+        pushHistory();
         // Expanding re-centres the *arrangement* on this node (back edges
         // resolve left, forward edges right). Anchor it: shift the view by
         // the node's re-arrangement delta so IT stays put on screen and the
@@ -744,11 +810,18 @@
     // F while hovering a node = focus on it (same as ⌥+click / right-click menu)
     if ((ev.key === 'f' || ev.key === 'F') && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
       if (hoverId && uiState === 'graph') focusOnNode(hoverId);
+      return;
+    }
+    if ((ev.metaKey || ev.ctrlKey) && (ev.key === 'z' || ev.key === 'Z')) {
+      ev.preventDefault();
+      if (ev.shiftKey) historyForward();
+      else historyBack();
     }
   });
 
   function focusOnNode(id) {
     closeMenus();
+    pushHistory();
     resetTo(id);
   }
 
@@ -793,8 +866,9 @@
   const persisted = (vscode.getState && vscode.getState()) || {};
   const docks = persisted.docks || {};
   const panelDefs = [
-    { key: 'view', el: byId('panelView'), def: { side: 'top', along: 0.25 } },
-    { key: 'arrange', el: byId('panelArrange'), def: { side: 'top', along: 0.72 } },
+    { key: 'view', el: byId('panelView'), def: { side: 'top', along: 0.15 } },
+    { key: 'arrange', el: byId('panelArrange'), def: { side: 'top', along: 0.55 } },
+    { key: 'zoom', el: byId('panelZoom'), def: { side: 'top', along: 0.88 } },
   ];
 
   function saveState() {
@@ -820,6 +894,29 @@
 
   function positionPanels() {
     for (const p of panelDefs) positionPanel(p);
+    // Narrow viewports clamp pills toward the edge start — cascade same-side
+    // pills so they never overlap.
+    const bySide = {};
+    for (const p of panelDefs) {
+      const side = (docks[p.key] || p.def).side;
+      (bySide[side] ??= []).push(p);
+    }
+    for (const side of Object.keys(bySide)) {
+      const vert = side === 'left' || side === 'right';
+      const list = bySide[side].sort((a, b) =>
+        vert ? a.el.offsetTop - b.el.offsetTop : a.el.offsetLeft - b.el.offsetLeft
+      );
+      let cursor = 8;
+      for (const p of list) {
+        const start = vert ? p.el.offsetTop : p.el.offsetLeft;
+        const shifted = Math.max(start, cursor);
+        if (shifted !== start) {
+          if (vert) p.el.style.top = shifted + 'px';
+          else p.el.style.left = shifted + 'px';
+        }
+        cursor = shifted + (vert ? p.el.offsetHeight : p.el.offsetWidth) + 8;
+      }
+    }
   }
 
   for (const p of panelDefs) {
@@ -999,12 +1096,15 @@
   byId('gapPlus').addEventListener('click', () => setSpacing(spacing + 0.25));
   byId('fit').addEventListener('click', () => fit());
   byId('rearrange').addEventListener('click', () => {
+    pushHistory();
     manual = new Map(); // dragged pins are the whole point of re-arranging
     arrange();
     layout();
     render();
     fit();
   });
+  byId('histBack').addEventListener('click', () => historyBack());
+  byId('histFwd').addEventListener('click', () => historyForward());
   byId('rescanItem').addEventListener('click', () => {
     closeMenus();
     vscode.postMessage({ type: 'refresh' });
@@ -1012,8 +1112,30 @@
   byId('findFlows').addEventListener('click', () => {
     vscode.postMessage({ type: 'findFlowsFromActiveEditor' });
   });
+  byId('rootPick').addEventListener('change', (ev) => {
+    const id = /** @type {HTMLSelectElement} */ (ev.target).value;
+    if (id) vscode.postMessage({ type: 'setRoot', id });
+  });
+
+  function fillRootPick(screens) {
+    const wrap = byId('pickWrap');
+    const pick = /** @type {HTMLSelectElement} */ (byId('rootPick'));
+    if (!screens || !screens.length) {
+      wrap.hidden = true;
+      return;
+    }
+    wrap.hidden = false;
+    pick.innerHTML = '<option value="">— choose a screen —</option>';
+    for (const id of screens) {
+      const opt = document.createElement('option');
+      opt.value = id;
+      opt.textContent = id;
+      pick.appendChild(opt);
+    }
+  }
 
   function setSpacing(next) {
+    pushHistory();
     spacing = Math.min(3, Math.max(0.5, next));
     layout();
     render();
@@ -1070,6 +1192,7 @@
         graph = msg.graph;
         root = msg.root;
         buildIndex();
+        clearHistory();
         applySettings(msg.settings);
         if (root === undefined) {
           setUiState('empty');
@@ -1128,6 +1251,7 @@
       }
       case 'empty': {
         applySettings(msg.settings);
+        fillRootPick(msg.screens);
         setUiState('empty');
         break;
       }

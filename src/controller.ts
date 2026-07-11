@@ -7,6 +7,7 @@ type WebviewMessage =
   | { type: 'open'; file: string; line?: number }
   | { type: 'setSetting'; key: string; value: unknown }
   | { type: 'refresh' }
+  | { type: 'setRoot'; id: string }
   | { type: 'findFlowsFromActiveEditor' };
 
 /** Settings the webview may persist back through setSetting. */
@@ -127,6 +128,8 @@ export class FlowController {
     if (this.root) {
       this.broadcast({ type: 'init', graph: this.graph, root: this.root, settings: this.settings() });
       this.broadcastActive();
+    } else {
+      this.broadcastEmpty();
     }
   }
 
@@ -163,9 +166,26 @@ export class FlowController {
     if (!this.scanning) {
       this.broadcast({ type: 'scanning' });
       this.scanning = this.adapter.scan().finally(() => (this.scanning = undefined));
+      void this.scanning.then((graph) => {
+        this.graph = graph;
+        // A sidebar opened during startup indexing would otherwise stay on
+        // the spinner forever — hand it the ready-to-pick empty state.
+        if (!this.root) this.broadcastEmpty();
+      });
     }
     this.graph = await this.scanning;
     return this.graph;
+  }
+
+  private screenList(): string[] {
+    return (this.graph?.nodes ?? [])
+      .filter((n) => !n.pseudo)
+      .map((n) => n.id)
+      .sort();
+  }
+
+  private broadcastEmpty(): void {
+    this.broadcast({ type: 'empty', settings: this.settings(), screens: this.screenList() });
   }
 
   private settings() {
@@ -212,8 +232,20 @@ export class FlowController {
           });
           this.broadcastActive();
         } else {
-          void webview.postMessage({ type: 'empty', settings: this.settings() });
+          void webview.postMessage({
+            type: 'empty',
+            settings: this.settings(),
+            screens: this.screenList(),
+          });
         }
+        break;
+      }
+      case 'setRoot': {
+        const graph = await this.ensureGraph();
+        if (!graph || !graph.nodes.some((n) => n.id === msg.id)) break;
+        this.root = msg.id;
+        this.broadcast({ type: 'init', graph, root: msg.id, settings: this.settings() });
+        this.broadcastActive();
         break;
       }
       case 'open': {
