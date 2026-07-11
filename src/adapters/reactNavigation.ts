@@ -34,8 +34,6 @@ interface BackCall {
 interface FileCalls {
   nav: NavCall[];
   back: BackCall[];
-  /** All anchors of nav/back calls in this file (the file's nav API surface). */
-  navNames: Set<string>;
 }
 
 const RESOLVE_EXTENSIONS = ['.tsx', '.ts', '.jsx', '.js'];
@@ -275,7 +273,7 @@ export class ReactNavigationAdapter implements NavigationAdapter {
       : undefined;
 
     for (const file of files) {
-      const calls: FileCalls = { nav: [], back: [], navNames: new Set() };
+      const calls: FileCalls = { nav: [], back: [] };
       let m: RegExpExecArray | null;
       if (navRe) {
         navRe.lastIndex = 0;
@@ -298,7 +296,6 @@ export class ReactNavigationAdapter implements NavigationAdapter {
       if (calls.nav.length || calls.back.length) {
         for (const c of [...calls.nav, ...calls.back]) {
           c.anchor = attribution.anchorFor(file, c.index);
-          if (c.anchor) calls.navNames.add(c.anchor);
         }
         out.set(file.fsPath, calls);
       }
@@ -340,7 +337,7 @@ export class ReactNavigationAdapter implements NavigationAdapter {
         }
         if (nested) target = nested;
 
-        const sources = attribution.attributeCall(file, call.anchor, calls.navNames, screens);
+        const sources = attribution.attributeCall(file, call.anchor, screens);
         if (!screens.has(target)) screens.set(target, { id: target });
         const line = lineOf(file.text, call.index);
         for (const src of sources) {
@@ -397,7 +394,7 @@ export class ReactNavigationAdapter implements NavigationAdapter {
         ) {
           continue;
         }
-        const sources = attribution.attributeCall(file, call.anchor, calls.navNames, screens);
+        const sources = attribution.attributeCall(file, call.anchor, screens);
         const line = lineOf(file.text, call.index);
         for (const src of sources) {
           for (const parent of incoming.get(src.id) ?? []) {
@@ -439,6 +436,7 @@ class AttributionIndex {
   private readonly deepMemo = new Map<string, ScreenNode[]>();
   private readonly declsCache = new Map<string, { name: string; index: number }[]>();
   private readonly apiNamesCache = new Map<string, Set<string>>();
+  private readonly anchorMemo = new Map<string, ScreenNode[]>();
   private readonly wordReCache = new Map<string, RegExp>();
 
   constructor(
@@ -532,38 +530,62 @@ class AttributionIndex {
     return anchor ?? nearest;
   }
 
+  /**
+   * Screens a call is attributable to. When the call has an anchor (the
+   * exported/returned function name it is reachable through), a screen only
+   * qualifies if the anchor is mentioned SOMEWHERE along that screen's import
+   * path — the screen itself or an intermediate component that invokes it.
+   * This is what keeps barrel files (hooks/index.ts re-exports) from
+   * spraying edges onto every screen that imports any hook.
+   */
   attributeCall(
     file: ScannedFile,
     anchor: string | undefined,
-    navNamesInFile: Set<string>,
     screens: Map<string, ScreenNode>
   ): ScreenNode[] {
     const own = this.screensByFile.get(file.fsPath);
     if (own?.length) return own;
 
-    const name = anchor;
-    const out: ScreenNode[] = [];
-    for (const importer of this.importersOf.get(file.fsPath) ?? []) {
-      const text = this.textByPath.get(importer) ?? '';
-      if (name && !this.wordRe(name).test(text)) {
-        // Importer never mentions this function. If it mentions one of the
-        // file's OTHER nav functions, it is selectively importing — skip it.
-        let mentionsOther = false;
-        for (const other of navNamesInFile) {
-          if (other !== name && this.wordRe(other).test(text)) {
-            mentionsOther = true;
-            break;
+    let out: ScreenNode[];
+    if (!anchor) {
+      out = this.screensDeep(file.fsPath);
+    } else {
+      const memoKey = file.fsPath + '␟' + anchor;
+      const memoed = this.anchorMemo.get(memoKey);
+      if (memoed) {
+        out = memoed;
+      } else {
+        out = [];
+        // BFS upward carrying a "mentioned along this path" flag. A file may
+        // be revisited once to upgrade false → true (different paths).
+        const state = new Map<string, boolean>();
+        const queue: [string, boolean][] = [[file.fsPath, false]];
+        state.set(file.fsPath, false);
+        const re = this.wordRe(anchor);
+        while (queue.length) {
+          const [current, mentioned] = queue.shift()!;
+          for (const importer of this.importersOf.get(current) ?? []) {
+            const m = mentioned || re.test(this.textByPath.get(importer) ?? '');
+            const importerScreens = this.screensByFile.get(importer);
+            if (importerScreens?.length) {
+              if (m) for (const s of importerScreens) if (!out.includes(s)) out.push(s);
+              continue; // screens are endpoints
+            }
+            const prev = state.get(importer);
+            if (prev === undefined || (prev === false && m)) {
+              state.set(importer, m);
+              queue.push([importer, m]);
+            }
           }
         }
-        if (mentionsOther) continue;
+        this.anchorMemo.set(memoKey, out);
       }
-      const owners = this.screensByFile.get(importer) ?? this.screensDeep(importer);
-      for (const s of owners) if (!out.includes(s)) out.push(s);
     }
     if (out.length) return out;
 
-    // Unattributable call site: surface it as a pseudo-node rather than
-    // silently dropping the edge.
+    // Unattributable call site (or an exported nav function no screen ever
+    // references): surface it as a pseudo-node rather than silently dropping
+    // the edge.
     const id = `(${path.basename(file.fsPath)})`;
     const existing = screens.get(id);
     if (existing) return [existing];
@@ -598,6 +620,20 @@ function parseImports(text: string): ImportEntry[] {
         const name = asMatch ? asMatch[2] : part.trim().replace(/^type\s+/, '');
         if (name) out.push({ name, spec });
       }
+    }
+  }
+  // Re-exports (barrel files): export * from './x' / export { a, b } from './x'
+  const reExportRe = /export\s+(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|\{([^}]*)\})\s*from\s*["']([^"']+)["']/g;
+  while ((m = reExportRe.exec(text))) {
+    const [, named, spec] = m;
+    if (named) {
+      for (const part of named.split(',')) {
+        const asMatch = /([\w$]+)\s+as\s+([\w$]+)/.exec(part);
+        const name = asMatch ? asMatch[2] : part.trim().replace(/^type\s+/, '');
+        if (name) out.push({ name, spec });
+      }
+    } else {
+      out.push({ name: '*', spec });
     }
   }
   return out;

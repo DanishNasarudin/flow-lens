@@ -619,6 +619,9 @@
   let pointer = null;
 
   svg.addEventListener('pointerdown', (ev) => {
+    // Left button only: capturing on right-click retargets the contextmenu
+    // event to the svg, which killed the node context menu.
+    if (ev.button !== 0) return;
     const target = /** @type {Element} */ (ev.target);
     const nodeEl = target.closest ? target.closest('.node') : null;
     if (nodeEl) {

@@ -78,6 +78,12 @@ import { ReactNavigationAdapter } from '../src/adapters/reactNavigation';
     console.log('MISSING fileScreens mapping for deep component PayButton.tsx -> Payment');
     fail++;
   }
+  // barrel-file precision: Setting imports useTheme from the hooks barrel —
+  // it must NOT receive edges from useCheckout.ts's functions
+  if (graph.edges.some((e) => e.from === 'Setting' && e.file?.endsWith('useCheckout.ts'))) {
+    console.log('FALSE POSITIVE: Setting attributed a useCheckout call via the barrel');
+    fail++;
+  }
   // negative checks: JS built-ins must not produce nodes/edges
   if (graph.nodes.some((n) => n.id === 'name')) { console.log('FALSE POSITIVE: node "name"'); fail++; }
   if (graph.nodes.some((n) => n.id === 'something')) { console.log('FALSE POSITIVE: node "something"'); fail++; }

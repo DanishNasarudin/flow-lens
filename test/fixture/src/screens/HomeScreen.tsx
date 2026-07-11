@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, Button } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
-import { useCheckout } from '../hooks/useCheckout';
+import { useCheckout } from '../hooks';
 
 export default function HomeScreen() {
   const navigation = useNavigation();

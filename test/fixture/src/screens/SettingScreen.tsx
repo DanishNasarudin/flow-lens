@@ -1,6 +1,8 @@
 import React from 'react';
+import { useTheme } from '../hooks';
 
 export default function SettingScreen({ navigation }) {
+  const theme = useTheme();
   const back = () => navigation.goBack();
   const nested = () => navigation.navigate('RootStack', { screen: 'Profile' });
   return null;
