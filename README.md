@@ -32,7 +32,8 @@ Flow Lens is distributed via **GitHub Releases** (not the marketplace):
 | **Drag** a node | Reposition it — pinned through later expansions |
 | **⌘/Ctrl+click** a node | Open the screen file in your original editor group |
 | **Click** an arrow label | Jump to the exact navigation call site |
-| **Scroll / drag canvas** | Zoom / pan |
+| **Two-finger scroll / drag canvas** | Pan |
+| **Pinch or ⌘/Ctrl+scroll** | Zoom (also 🔍 −/+ buttons) |
 
 By default only arrows touching the focused node are drawn (**Focused arrows only** in the View ▾ menu — turn it off for the big picture; arrows touching the focus are highlighted blue either way). The graph also tracks your editor: the screen whose file (or any transitively imported component file) is active gets a blue outline.
 

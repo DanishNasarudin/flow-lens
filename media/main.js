@@ -853,11 +853,18 @@
 
   svg.addEventListener('wheel', (ev) => {
     ev.preventDefault();
-    // Exponential in the gesture delta: trackpads emit many tiny deltas, so
-    // a fixed 10%-per-event zoom raced away. Pinch (ctrlKey) gets a stronger
-    // coefficient because its deltas are small.
-    const factor = Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.01 : 0.0022));
-    zoomBy(factor, ev.clientX, ev.clientY);
+    // Figma-style trackpad scheme: pinch zooms, two-finger scroll pans.
+    // Browsers deliver pinch as wheel+ctrlKey; ⌘/Ctrl+scroll zooms for mice.
+    const scale = ev.deltaMode === 1 ? 16 : 1; // line-mode wheels
+    if (ev.ctrlKey || ev.metaKey) {
+      // Exponential in the gesture delta so zoom speed tracks the gesture.
+      const factor = Math.exp(-ev.deltaY * scale * 0.01);
+      zoomBy(factor, ev.clientX, ev.clientY);
+    } else {
+      view.x -= ev.deltaX * scale;
+      view.y -= ev.deltaY * scale;
+      applyView();
+    }
   }, { passive: false });
 
   // ── floating panels: drag + dock to any side ─────────────────────────────
