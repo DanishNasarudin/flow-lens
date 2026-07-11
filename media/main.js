@@ -30,6 +30,7 @@
   let orientation = 'horizontal';
   let focusMode = false;
   let focusedEdgesOnly = true;
+  let showBackEdges = true;
   let spacing = 1;
   let backLabels = new Set(['goBack', 'pop', 'popToTop', 'popTo']);
   let activeIds = new Set();
@@ -107,6 +108,7 @@
     } else {
       fit();
     }
+    setActive([...activeIds]); // re-apply highlight classes after re-render
   }
 
   function expand(id) {
@@ -350,6 +352,7 @@
     //  - "Focused arrows only" hides edges not touching the focus node
     //  - a multi-selection (≥2 nodes) reveals edges between selected nodes in
     //    an accent colour and dims everything else
+    if (!showBackEdges && e.synthetic) return;
     const touchesFocus = e.from === focusId || e.to === focusId;
     const bothSelected = selection.size >= 2 && selection.has(e.from) && selection.has(e.to);
     if (focusedEdgesOnly && !touchesFocus && !bothSelected) return;
@@ -805,7 +808,9 @@
   // ── menus ─────────────────────────────────────────────────────────────────
 
   const viewMenu = byId('viewMenu');
-  const resetMenu = byId('resetMenu');
+  const nodeMenu = byId('nodeMenu');
+  /** Node id the context menu was opened on. */
+  let ctxNodeId;
 
   function openMenu(menu, anchorBtn) {
     closeMenus();
@@ -824,12 +829,12 @@
 
   function closeMenus() {
     viewMenu.hidden = true;
-    resetMenu.hidden = true;
+    nodeMenu.hidden = true;
   }
 
   document.addEventListener('pointerdown', (ev) => {
     const t = /** @type {Element} */ (ev.target);
-    if (t.closest && (t.closest('.menu') || t.closest('#viewBtn') || t.closest('#resetMore'))) return;
+    if (t.closest && (t.closest('.menu') || t.closest('#viewBtn'))) return;
     closeMenus();
   }, true);
 
@@ -837,9 +842,34 @@
     if (viewMenu.hidden) openMenu(viewMenu, byId('viewBtn'));
     else closeMenus();
   });
-  byId('resetMore').addEventListener('click', () => {
-    if (resetMenu.hidden) openMenu(resetMenu, byId('resetMore'));
-    else closeMenus();
+
+  // right-click a node → context menu (Focus on this node / Open file)
+  svg.addEventListener('contextmenu', (ev) => {
+    const target = /** @type {Element} */ (ev.target);
+    const nodeEl = target.closest ? target.closest('.node') : null;
+    if (!nodeEl) return;
+    ev.preventDefault();
+    ctxNodeId = nodeEl.getAttribute('data-id');
+    const meta = nodeById.get(ctxNodeId) || {};
+    byId('ctxOpen').style.display = meta.file ? 'block' : 'none';
+    closeMenus();
+    nodeMenu.hidden = false;
+    const mw = nodeMenu.offsetWidth;
+    const mh = nodeMenu.offsetHeight;
+    nodeMenu.style.left = clamp(ev.clientX, 8, Math.max(8, window.innerWidth - mw - 8)) + 'px';
+    nodeMenu.style.top = clamp(ev.clientY, 8, Math.max(8, window.innerHeight - mh - 8)) + 'px';
+  });
+
+  byId('ctxFocus').addEventListener('click', () => {
+    closeMenus();
+    if (ctxNodeId === undefined) return;
+    // collapse the canvas to just this node's connections
+    resetTo(ctxNodeId);
+  });
+  byId('ctxOpen').addEventListener('click', () => {
+    closeMenus();
+    const meta = nodeById.get(ctxNodeId) || {};
+    if (meta.file) vscode.postMessage({ type: 'open', file: meta.file });
   });
 
   // ── controls ──────────────────────────────────────────────────────────────
@@ -858,6 +888,7 @@
     /** @type {HTMLInputElement} */ (byId('optArcs')).checked = crossingArcs;
     /** @type {HTMLInputElement} */ (byId('optAuto')).checked = autoArrange;
     /** @type {HTMLInputElement} */ (byId('optFocusEdges')).checked = focusedEdgesOnly;
+    /** @type {HTMLInputElement} */ (byId('optBackEdges')).checked = showBackEdges;
     byId('focusBtn').classList.toggle('on', focusMode);
   }
 
@@ -889,6 +920,11 @@
     persist('focusedEdges', focusedEdgesOnly);
     render();
   });
+  byId('optBackEdges').addEventListener('change', (ev) => {
+    showBackEdges = /** @type {HTMLInputElement} */ (ev.target).checked;
+    persist('showBackEdges', showBackEdges);
+    render();
+  });
   byId('optAuto').addEventListener('change', (ev) => {
     autoArrange = /** @type {HTMLInputElement} */ (ev.target).checked;
     persist('autoArrange', autoArrange);
@@ -908,15 +944,9 @@
   byId('gapMinus').addEventListener('click', () => setSpacing(spacing - 0.25));
   byId('gapPlus').addEventListener('click', () => setSpacing(spacing + 0.25));
   byId('fit').addEventListener('click', () => fit());
-  byId('reset').addEventListener('click', () => resetTo(focusId));
-  byId('resetLast').addEventListener('click', () => {
-    closeMenus();
-    resetTo(focusId);
-  });
-  byId('resetFirst').addEventListener('click', () => {
-    closeMenus();
-    resetTo(root);
-  });
+  // right-click → "Focus on this node" covers re-rooting on any node, so
+  // reset simply returns to the Find All Flows starting point.
+  byId('reset').addEventListener('click', () => resetTo(root));
   byId('rescanItem').addEventListener('click', () => {
     closeMenus();
     vscode.postMessage({ type: 'refresh' });
@@ -938,6 +968,7 @@
     if (typeof settings.autoArrange === 'boolean') autoArrange = settings.autoArrange;
     if (typeof settings.focusMode === 'boolean') focusMode = settings.focusMode;
     if (typeof settings.focusedEdges === 'boolean') focusedEdgesOnly = settings.focusedEdges;
+    if (typeof settings.showBackEdges === 'boolean') showBackEdges = settings.showBackEdges;
     if (settings.orientation) orientation = settings.orientation;
     if (Array.isArray(settings.backFunctions)) {
       backLabels = new Set([...settings.backFunctions, 'popTo']);
@@ -956,23 +987,20 @@
 
   // ── focus mode ────────────────────────────────────────────────────────────
 
-  /** Centre the graph on the active file's screen; re-root if it's not shown. */
+  /**
+   * Focus mode: the canvas always shows exactly the active screen's
+   * neighbourhood — switching files prunes nodes unconnected to it.
+   * Keeps the zoom level the user chose.
+   */
   function followActive() {
     if (uiState !== 'graph' || !activeIds.size) return;
     const id = [...activeIds][0];
     if (!nodeById.has(id)) return;
-    if (visible.has(id)) {
-      if (focusId !== id) {
-        focusId = id;
-        if (autoArrange) arrange();
-        layout();
-        render();
-      }
-      centerOn(id);
-    } else {
-      // Re-root on the new screen but keep the zoom level the user chose.
-      resetTo(id, { keepScale: true });
+    if (id === focusId && expanded.size === 1 && expanded.has(id)) {
+      centerOn(id); // already showing exactly this neighbourhood
+      return;
     }
+    resetTo(id, { keepScale: true });
   }
 
   // ── messages ──────────────────────────────────────────────────────────────

@@ -144,6 +144,11 @@
           "default": "prompt",
           "markdownDescription": "Flow Lens is distributed via GitHub Releases, so VS Code cannot auto-update it. `prompt`: notify when a new version is available. `auto`: download and install updates silently, then offer a reload. `off`: never check."
         },
+        "flowLens.showBackEdges": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show synthesized back arrows (dashed goBack/pop edges inferred from incoming navigation). Turn off to see only explicitly targeted navigation."
+        },
         "flowLens.focusedEdges": {
           "type": "boolean",
           "default": true,

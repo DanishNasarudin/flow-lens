@@ -20,18 +20,21 @@ interface NavCall {
   stringTarget?: string;
   identTarget?: string;
   index: number;
+  /** Exported/returned function name this call is reachable through. */
+  anchor?: string;
 }
 
 interface BackCall {
   receiver?: string;
   fn: string;
   index: number;
+  anchor?: string;
 }
 
 interface FileCalls {
   nav: NavCall[];
   back: BackCall[];
-  /** Names of the functions enclosing nav/back calls in this file. */
+  /** All anchors of nav/back calls in this file (the file's nav API surface). */
   navNames: Set<string>;
 }
 
@@ -97,7 +100,7 @@ export class ReactNavigationAdapter implements NavigationAdapter {
       if (owners.length) fileScreens[file.fsPath] = [...new Set(owners.map((s) => s.id))];
     }
 
-    return { nodes: [...screens.values()], edges: dedupeEdges(edges), fileScreens };
+    return { nodes: [...screens.values()], edges: dedupeEdges(edges, screens), fileScreens };
   }
 
   screenForDocument(
@@ -294,8 +297,8 @@ export class ReactNavigationAdapter implements NavigationAdapter {
       }
       if (calls.nav.length || calls.back.length) {
         for (const c of [...calls.nav, ...calls.back]) {
-          const name = attribution.enclosingName(file, c.index);
-          if (name) calls.navNames.add(name);
+          c.anchor = attribution.anchorFor(file, c.index);
+          if (c.anchor) calls.navNames.add(c.anchor);
         }
         out.set(file.fsPath, calls);
       }
@@ -337,7 +340,7 @@ export class ReactNavigationAdapter implements NavigationAdapter {
         }
         if (nested) target = nested;
 
-        const sources = attribution.attributeCall(file, call.index, calls.navNames, screens);
+        const sources = attribution.attributeCall(file, call.anchor, calls.navNames, screens);
         if (!screens.has(target)) screens.set(target, { id: target });
         const line = lineOf(file.text, call.index);
         for (const src of sources) {
@@ -394,7 +397,7 @@ export class ReactNavigationAdapter implements NavigationAdapter {
         ) {
           continue;
         }
-        const sources = attribution.attributeCall(file, call.index, calls.navNames, screens);
+        const sources = attribution.attributeCall(file, call.anchor, calls.navNames, screens);
         const line = lineOf(file.text, call.index);
         for (const src of sources) {
           for (const parent of incoming.get(src.id) ?? []) {
@@ -435,6 +438,7 @@ class AttributionIndex {
   private readonly importersOf = new Map<string, Set<string>>();
   private readonly deepMemo = new Map<string, ScreenNode[]>();
   private readonly declsCache = new Map<string, { name: string; index: number }[]>();
+  private readonly apiNamesCache = new Map<string, Set<string>>();
   private readonly wordReCache = new Map<string, RegExp>();
 
   constructor(
@@ -473,8 +477,7 @@ class AttributionIndex {
     return out;
   }
 
-  /** Nearest function/const/property declaration name preceding `index`. */
-  enclosingName(file: ScannedFile, index: number): string | undefined {
+  private decls(file: ScannedFile): { name: string; index: number }[] {
     let decls = this.declsCache.get(file.fsPath);
     if (!decls) {
       decls = [];
@@ -486,24 +489,59 @@ class AttributionIndex {
       }
       this.declsCache.set(file.fsPath, decls);
     }
-    let best: string | undefined;
-    for (const d of decls) {
-      if (d.index >= index) break;
-      best = d.name;
+    return decls;
+  }
+
+  /** Names a consumer of this file can actually invoke: exports + returns. */
+  private apiNames(file: ScannedFile): Set<string> {
+    let api = this.apiNamesCache.get(file.fsPath);
+    if (!api) {
+      api = new Set();
+      let m: RegExpExecArray | null;
+      const exportRe =
+        /\bexport\s+(?:default\s+)?(?:async\s+)?(?:function|const|class)\s+([A-Za-z_$][\w$]*)/g;
+      while ((m = exportRe.exec(file.text))) api.add(m[1]);
+      // Only returned OBJECT members join the API surface: consumers invoke
+      // `useX().goPayment` / destructured names — never a bare-returned inner
+      // identifier (`return onPress`), which stays private to the closure.
+      const returnObjRe = /\breturn\s*\{([^}]*)\}/g;
+      while ((m = returnObjRe.exec(file.text))) {
+        for (const word of m[1].match(/[A-Za-z_$][\w$]*/g) ?? []) api.add(word);
+      }
+      this.apiNamesCache.set(file.fsPath, api);
     }
-    return best;
+    return api;
+  }
+
+  /**
+   * The exported/returned function name through which a call at `index` is
+   * reachable from outside this file. Walking outward from the call, skip
+   * incidental inner names (onPress handlers, object properties) that never
+   * cross the file boundary — only a name in the file's API surface can be
+   * what an importer invokes.
+   */
+  anchorFor(file: ScannedFile, index: number): string | undefined {
+    const api = this.apiNames(file);
+    let anchor: string | undefined;
+    let nearest: string | undefined;
+    for (const d of this.decls(file)) {
+      if (d.index >= index) break;
+      nearest = d.name;
+      if (api.has(d.name)) anchor = d.name; // last API name before the call
+    }
+    return anchor ?? nearest;
   }
 
   attributeCall(
     file: ScannedFile,
-    callIndex: number,
+    anchor: string | undefined,
     navNamesInFile: Set<string>,
     screens: Map<string, ScreenNode>
   ): ScreenNode[] {
     const own = this.screensByFile.get(file.fsPath);
     if (own?.length) return own;
 
-    const name = this.enclosingName(file, callIndex);
+    const name = anchor;
     const out: ScreenNode[] = [];
     for (const importer of this.importersOf.get(file.fsPath) ?? []) {
       const text = this.textByPath.get(importer) ?? '';
@@ -612,16 +650,25 @@ function sliceBalanced(text: string, openIndex: number): string | undefined {
   return undefined;
 }
 
-function dedupeEdges(edges: FlowEdge[]): FlowEdge[] {
-  const seen = new Set<string>();
-  const out: FlowEdge[] = [];
+/**
+ * Collapse duplicate (from, to, label) edges. The representative call site —
+ * where clicking the arrow label jumps to — prefers the source screen's own
+ * file over an attributed hook/component file.
+ */
+function dedupeEdges(edges: FlowEdge[], screens: Map<string, ScreenNode>): FlowEdge[] {
+  const byKey = new Map<string, FlowEdge>();
+  const inOwnFile = (e: FlowEdge) =>
+    e.file !== undefined && e.file === screens.get(e.from)?.file;
   for (const e of edges) {
     const key = `${e.from}→${e.to}:${e.label}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(e);
+    const kept = byKey.get(key);
+    if (!kept) {
+      byKey.set(key, e);
+    } else if (!inOwnFile(kept) && inOwnFile(e)) {
+      byKey.set(key, e);
+    }
   }
-  return out;
+  return [...byKey.values()];
 }
 
 function escapeRe(s: string): string {

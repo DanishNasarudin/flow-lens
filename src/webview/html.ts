@@ -38,8 +38,7 @@ export function graphHtml(webview: vscode.Webview, extensionUri: vscode.Uri): st
     <button id="gapMinus" class="icon" title="Decrease node spacing">−</button>
     <button id="gapPlus" class="icon" title="Increase node spacing">+</button>
     <button id="fit" class="icon" title="Fit graph to view">⛶</button>
-    <button id="reset" class="icon" title="Reset — collapse back to the last expanded node">↺</button>
-    <button id="resetMore" class="icon caret" title="Reset options">▾</button>
+    <button id="reset" class="icon" title="Reset — collapse back to the first node (Find All Flows). Right-click any node to focus on it instead.">↺</button>
   </div>
 
   <div id="viewMenu" class="menu" hidden>
@@ -50,6 +49,7 @@ export function graphHtml(webview: vscode.Webview, extensionUri: vscode.Uri): st
     <label class="check"><input type="checkbox" id="optArcs" /> Crossing arcs</label>
     <label class="check"><input type="checkbox" id="optAuto" /> Auto-arrange</label>
     <label class="check" title="Only draw arrows touching the focused node (⇧+click nodes to reveal connections between them)"><input type="checkbox" id="optFocusEdges" /> Focused arrows only</label>
+    <label class="check" title="Show synthesized back arrows (dashed goBack/pop). Turn off to see only explicitly targeted navigation"><input type="checkbox" id="optBackEdges" /> Back arrows (goBack/pop)</label>
     <div class="menu-label">Layout</div>
     <div class="seg" id="segOrient">
       <button data-v="horizontal">Horizontal</button><button data-v="vertical">Vertical</button>
@@ -58,9 +58,9 @@ export function graphHtml(webview: vscode.Webview, extensionUri: vscode.Uri): st
     <button class="menu-item" id="rescanItem" title="Re-index the workspace (usually unnecessary — the index refreshes automatically on file changes)">↻ Rescan workspace</button>
   </div>
 
-  <div id="resetMenu" class="menu" hidden>
-    <button class="menu-item" id="resetLast">Reset to last expanded node</button>
-    <button class="menu-item" id="resetFirst">Reset to first node (Find All Flows)</button>
+  <div id="nodeMenu" class="menu" hidden>
+    <button class="menu-item" id="ctxFocus">Focus on this node</button>
+    <button class="menu-item" id="ctxOpen">Open file</button>
   </div>
 
   <script nonce="${nonce}" src="${scriptUri}"></script>

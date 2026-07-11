@@ -5,7 +5,7 @@ import { useCheckout } from '../hooks/useCheckout';
 
 export default function HomeScreen() {
   const navigation = useNavigation();
-  const { goPayment } = useCheckout();
+  const { goPayment, goHomePay } = useCheckout();
   goPayment();
   return (
     <View>

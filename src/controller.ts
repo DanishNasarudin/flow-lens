@@ -17,6 +17,7 @@ const WEBVIEW_SETTINGS = new Set([
   'orientation',
   'focusMode',
   'focusedEdges',
+  'showBackEdges',
 ]);
 
 /**
@@ -176,6 +177,7 @@ export class FlowController {
       orientation: cfg.get<string>('orientation') ?? 'horizontal',
       focusMode: cfg.get<boolean>('focusMode') ?? false,
       focusedEdges: cfg.get<boolean>('focusedEdges') ?? true,
+      showBackEdges: cfg.get<boolean>('showBackEdges') ?? true,
       backFunctions: cfg.get<string[]>('backFunctions') ?? ['goBack', 'pop', 'popToTop'],
     };
   }

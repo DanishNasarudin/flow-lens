@@ -53,10 +53,23 @@ import { ReactNavigationAdapter } from '../src/adapters/reactNavigation';
     console.log(`WRONG FILE for MyFlow: ${myFlow.file}`);
     fail++;
   }
-  // hook precision: Home destructures only goPayment — goProfile's push must
-  // NOT be attributed to Home
+  // hook precision: Home destructures goPayment/goHomePay but not goProfile —
+  // its push must NOT be attributed to Home, even though the call sits inside
+  // a nested onPress handler (a name Home's JSX mentions)
   if (graph.edges.some((e) => e.from === 'Home' && e.to === 'Profile' && e.label === 'push')) {
     console.log('FALSE POSITIVE: Home -push-> Profile (unused hook function attributed)');
+    fail++;
+  }
+  if (!graph.edges.some((e) => e.from === '(useCheckout.ts)' && e.to === 'Profile' && e.label === 'push')) {
+    console.log('MISSING: unused hook function should fall to the pseudo-node');
+    fail++;
+  }
+  // deeplink: Home -navigate-> Payment exists both in HomeScreen.tsx and via
+  // the hook's goHomePay — the representative call site must be the screen's
+  // own file so the arrow-label jump lands in HomeScreen
+  const homeNav = graph.edges.find((e) => e.from === 'Home' && e.to === 'Payment' && e.label === 'navigate');
+  if (!homeNav?.file?.endsWith('HomeScreen.tsx')) {
+    console.log(`WRONG CALL SITE for Home -navigate-> Payment: ${homeNav?.file}`);
     fail++;
   }
   // deep highlight map: PayButton.tsx should map to the Payment screen
