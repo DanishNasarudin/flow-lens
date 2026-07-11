@@ -8,6 +8,7 @@ const DEFAULTS = {
   navigationFunctions: ['navigate', 'push', 'replace', 'popTo', 'jumpTo'],
   backFunctions: ['goBack', 'pop', 'popToTop'],
   strictNavigationFunctions: ['push', 'replace', 'pop'],
+  attributionDepth: 2,
   screenPatterns: [],
   adapter: 'react-navigation',
   arrowStyle: 'curved',

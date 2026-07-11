@@ -5,6 +5,9 @@ import { PaymentScreen } from './screens/PaymentScreen';
 import SettingScreen from './screens/SettingScreen';
 import MyFlowStack from './MyFlowStack';
 import { InlineScreen } from './InlineScreen';
+import { AiScreen } from './screens/AiScreen';
+import { CardScreen } from './screens/CardScreen';
+import { DeepScreen } from './screens/DeepScreen';
 
 const Stack = createNativeStackNavigator();
 
@@ -22,6 +25,9 @@ export default function App() {
         {(props) => <MyFlowStack {...props} extra />}
       </Stack.Screen>
       <Stack.Screen name="Inline" component={() => <InlineScreen />} />
+      <Stack.Screen name="Ai" component={AiScreen} />
+      <Stack.Screen name="Card" component={CardScreen} />
+      <Stack.Screen name="Deep" component={DeepScreen} />
     </Stack.Navigator>
   );
 }

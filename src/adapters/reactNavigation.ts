@@ -8,10 +8,12 @@ interface ScannedFile {
 }
 
 interface ImportEntry {
-  /** Local identifier bound by the import. */
+  /** Local identifier bound by the import ('*' for namespace imports). */
   name: string;
   /** Module specifier as written, e.g. "./screens/Home" or "@/screens/Home". */
   spec: string;
+  /** True for `export … from` re-exports (barrel entries) — not usages. */
+  reExport?: boolean;
 }
 
 interface NavCall {
@@ -77,7 +79,8 @@ export class ReactNavigationAdapter implements NavigationAdapter {
     }
 
     const allPaths = new Set(files.map((f) => f.fsPath));
-    const screens = this.collectScreens(files, allPaths);
+    const attribution = new AttributionIndex(files, allPaths);
+    const screens = this.collectScreens(files, allPaths, attribution);
     const screensByFile = new Map<string, ScreenNode[]>();
     for (const s of screens.values()) {
       if (!s.file) continue;
@@ -85,8 +88,8 @@ export class ReactNavigationAdapter implements NavigationAdapter {
       list.push(s);
       screensByFile.set(s.file, list);
     }
+    attribution.setScreens(screensByFile);
 
-    const attribution = new AttributionIndex(files, screensByFile, allPaths);
     const callIndex = this.collectCallSites(files, attribution);
 
     const edges = this.collectEdges(files, screens, callIndex, attribution);
@@ -94,7 +97,7 @@ export class ReactNavigationAdapter implements NavigationAdapter {
 
     const fileScreens: Record<string, string[]> = {};
     for (const file of files) {
-      const owners = attribution.screensDeep(file.fsPath);
+      const owners = attribution.screensVia(file.fsPath);
       if (owners.length) fileScreens[file.fsPath] = [...new Set(owners.map((s) => s.id))];
     }
 
@@ -138,7 +141,8 @@ export class ReactNavigationAdapter implements NavigationAdapter {
 
   private collectScreens(
     files: ScannedFile[],
-    allPaths: Set<string>
+    allPaths: Set<string>,
+    attribution: AttributionIndex
   ): Map<string, ScreenNode> {
     const screens = new Map<string, ScreenNode>();
     const pending: { screen: ScreenNode; componentName: string; declaredIn: ScannedFile }[] = [];
@@ -214,7 +218,7 @@ export class ReactNavigationAdapter implements NavigationAdapter {
     for (const { screen, componentName, declaredIn } of pending) {
       if (screen.file) continue;
       screen.file =
-        this.resolveViaImports(componentName, declaredIn, allPaths) ??
+        this.resolveComponentFile(componentName, declaredIn, allPaths, attribution) ??
         this.resolveViaDefinitionSearch(componentName, files) ??
         // Component defined inline in the navigator file itself.
         (new RegExp(`\\b(?:function|const|class)\\s+${escapeRe(componentName)}\\b`).test(declaredIn.text)
@@ -234,6 +238,19 @@ export class ReactNavigationAdapter implements NavigationAdapter {
       return resolveModule(imp, file.fsPath, allPaths);
     }
     return undefined;
+  }
+
+  /** Follow barrel re-exports so a screen registered via an index import
+   *  resolves to its real component file. */
+  private resolveComponentFile(
+    componentName: string,
+    file: ScannedFile,
+    allPaths: Set<string>,
+    attribution: AttributionIndex
+  ): string | undefined {
+    const direct = this.resolveViaImports(componentName, file, allPaths);
+    if (!direct) return undefined;
+    return attribution.exportResolves(direct, componentName) ?? direct;
   }
 
   private resolveViaDefinitionSearch(
@@ -417,61 +434,148 @@ export class ReactNavigationAdapter implements NavigationAdapter {
 // ── attribution index ───────────────────────────────────────────────────────
 
 /**
- * Module-graph attribution, built once per scan:
+ * Symbol-level attribution, built once per scan.
  *
- * - `importersOf` is the reverse import graph over ALL scanned files.
- * - `screensDeep(file)` answers "which screens (transitively) import this
- *   file" via memoized upward traversal — this is how the active-file
- *   highlight follows components nested arbitrarily deep.
- * - `attributeCall` adds one precision heuristic for shared hooks: each nav
- *   call is tagged with its nearest enclosing function name. An importer that
- *   references OTHER nav-function names from the file but not this one is
- *   selectively importing — it doesn't get this call's edge. An importer that
- *   references none of them (deep component chains, where names never cross
- *   file boundaries) attributes normally.
+ * Instead of a raw file-import graph (which barrel files reduce to "everything
+ * imports everything"), usage edges follow NAMED IMPORT BINDINGS resolved
+ * through re-export chains: file F "uses" defining file D only if F binds an
+ * identifier that D actually exports (possibly via any number of barrels).
+ *
+ * - `usersOf`: D → files that bind one of D's exports.
+ * - `screensVia(file)`: screens transitively using this file's exports —
+ *   powers the active-file highlight and edge attribution.
+ * - `attributeCall`: a nav call anchored to an exported/returned function
+ *   name only attributes through direct users that mention that name (a hook
+ *   exporting five flows contributes each call only to consumers of that
+ *   specific flow).
  */
 class AttributionIndex {
   private readonly textByPath = new Map<string, string>();
-  private readonly importersOf = new Map<string, Set<string>>();
-  private readonly deepMemo = new Map<string, ScreenNode[]>();
+  private readonly entriesByFile = new Map<string, ImportEntry[]>();
+  /** definingFile → files that bind one of its exports. */
+  private readonly usersOf = new Map<string, Set<string>>();
+  private readonly viaMemo = new Map<string, ScreenNode[]>();
   private readonly declsCache = new Map<string, { name: string; index: number }[]>();
   private readonly apiNamesCache = new Map<string, Set<string>>();
+  private readonly exportsCache = new Map<string, Set<string>>();
+  private readonly exportResolveMemo = new Map<string, string | undefined>();
   private readonly anchorMemo = new Map<string, ScreenNode[]>();
   private readonly wordReCache = new Map<string, RegExp>();
+  private screensByFile = new Map<string, ScreenNode[]>();
+  private readonly allPaths: Set<string>;
 
-  constructor(
-    files: ScannedFile[],
-    private readonly screensByFile: Map<string, ScreenNode[]>,
-    allPaths: Set<string>
-  ) {
+  constructor(files: ScannedFile[], allPaths: Set<string>) {
+    this.allPaths = allPaths;
     for (const f of files) this.textByPath.set(f.fsPath, f.text);
+    for (const f of files) this.entriesByFile.set(f.fsPath, parseImports(f.text));
+
+    // Usage edges: resolve every import binding to the file that actually
+    // defines it, skipping through barrels.
     for (const f of files) {
-      for (const imp of parseImports(f.text)) {
-        const resolved = resolveModule(imp, f.fsPath, allPaths);
-        if (!resolved || resolved === f.fsPath) continue;
-        const set = this.importersOf.get(resolved) ?? new Set();
+      for (const entry of this.entriesByFile.get(f.fsPath) ?? []) {
+        if (entry.reExport) continue; // re-exports forward, they don't use
+        const direct = resolveModule(entry, f.fsPath, allPaths);
+        if (!direct) continue;
+        const defining =
+          entry.name === '*' ? direct : this.exportResolves(direct, entry.name) ?? direct;
+        if (defining === f.fsPath) continue;
+        const set = this.usersOf.get(defining) ?? new Set();
         set.add(f.fsPath);
-        this.importersOf.set(resolved, set);
+        this.usersOf.set(defining, set);
       }
     }
   }
 
-  /** Screens that (transitively) import this file. Memoized, cycle-safe. */
-  screensDeep(fsPath: string, stack = new Set<string>()): ScreenNode[] {
+  setScreens(screensByFile: Map<string, ScreenNode[]>): void {
+    this.screensByFile = screensByFile;
+    this.viaMemo.clear();
+    this.anchorMemo.clear();
+  }
+
+  /** Names this file itself exports (re-exports excluded — they forward). */
+  private exportsOf(fsPath: string): Set<string> {
+    let names = this.exportsCache.get(fsPath);
+    if (!names) {
+      names = new Set();
+      const text = this.textByPath.get(fsPath) ?? '';
+      let m: RegExpExecArray | null;
+      const declRe =
+        /\bexport\s+(?:default\s+)?(?:async\s+)?(?:function\*?|const|class|let|var|enum)\s+([A-Za-z_$][\w$]*)/g;
+      while ((m = declRe.exec(text))) names.add(m[1]);
+      const listRe = /\bexport\s*\{([^}]*)\}\s*(?!from\b)/g;
+      while ((m = listRe.exec(text))) {
+        for (const part of m[1].split(',')) {
+          const asMatch = /([\w$]+)\s+as\s+([\w$]+)/.exec(part);
+          const name = asMatch ? asMatch[2] : part.trim().replace(/^type\s+/, '');
+          if (name) names.add(name);
+        }
+      }
+      this.exportsCache.set(fsPath, names);
+    }
+    return names;
+  }
+
+  /** The file that actually defines exported `name`, following barrels. */
+  exportResolves(fsPath: string, name: string, stack = new Set<string>()): string | undefined {
+    const key = fsPath + '␟' + name;
+    if (this.exportResolveMemo.has(key)) return this.exportResolveMemo.get(key);
+    if (stack.has(fsPath)) return undefined;
+    stack.add(fsPath);
+    let result: string | undefined;
+    if (this.exportsOf(fsPath).has(name)) {
+      result = fsPath;
+    } else {
+      for (const entry of this.entriesByFile.get(fsPath) ?? []) {
+        if (!entry.reExport) continue;
+        if (entry.name !== '*' && entry.name !== name) continue;
+        const target = resolveModule(entry, fsPath, this.allPaths);
+        if (!target) continue;
+        result = this.exportResolves(target, name, stack);
+        if (result) break;
+      }
+    }
+    stack.delete(fsPath);
+    this.exportResolveMemo.set(key, result);
+    return result;
+  }
+
+  /** Screens that (transitively) use this file's exports. Memoized, cycle-safe. */
+  screensVia(fsPath: string, stack = new Set<string>()): ScreenNode[] {
     const own = this.screensByFile.get(fsPath);
     if (own?.length) return own;
-    const memoed = this.deepMemo.get(fsPath);
+    const memoed = this.viaMemo.get(fsPath);
     if (memoed) return memoed;
     if (stack.has(fsPath)) return [];
     stack.add(fsPath);
     const out: ScreenNode[] = [];
-    for (const importer of this.importersOf.get(fsPath) ?? []) {
-      for (const s of this.screensDeep(importer, stack)) {
+    for (const user of this.usersOf.get(fsPath) ?? []) {
+      for (const s of this.screensVia(user, stack)) {
         if (!out.includes(s)) out.push(s);
       }
     }
     stack.delete(fsPath);
-    this.deepMemo.set(fsPath, out);
+    this.viaMemo.set(fsPath, out);
+    return out;
+  }
+
+  /**
+   * Like screensVia, but bounded to `depth` binding-hops. Edge attribution
+   * uses this: a nav call buried 3+ modules away from a screen (e.g. a flow
+   * hook reachable through a shared transaction-detail template) is a true
+   * call-graph fact but a useless arrow — nearly every screen "can" reach it.
+   */
+  screensViaLimited(fsPath: string, depth: number, stack = new Set<string>()): ScreenNode[] {
+    const own = this.screensByFile.get(fsPath);
+    if (own?.length) return own;
+    if (depth <= 0 || stack.has(fsPath)) return [];
+    stack.add(fsPath);
+    const out: ScreenNode[] = [];
+    for (const user of this.usersOf.get(fsPath) ?? []) {
+      for (const s of this.screensViaLimited(user, depth - 1, stack)) {
+        if (!out.includes(s)) out.push(s);
+      }
+    }
+    stack.delete(fsPath);
     return out;
   }
 
@@ -516,27 +620,28 @@ class AttributionIndex {
    * reachable from outside this file. Walking outward from the call, skip
    * incidental inner names (onPress handlers, object properties) that never
    * cross the file boundary — only a name in the file's API surface can be
-   * what an importer invokes.
+   * what an importer invokes. No fallback to arbitrary nearest names: generic
+   * identifiers (onSuccess, handlePress) are mentioned everywhere and turn
+   * the mention check into a rubber stamp.
    */
   anchorFor(file: ScannedFile, index: number): string | undefined {
     const api = this.apiNames(file);
     let anchor: string | undefined;
-    let nearest: string | undefined;
     for (const d of this.decls(file)) {
       if (d.index >= index) break;
-      nearest = d.name;
       if (api.has(d.name)) anchor = d.name; // last API name before the call
     }
-    return anchor ?? nearest;
+    return anchor;
   }
 
   /**
-   * Screens a call is attributable to. When the call has an anchor (the
-   * exported/returned function name it is reachable through), a screen only
-   * qualifies if the anchor is mentioned SOMEWHERE along that screen's import
-   * path — the screen itself or an intermediate component that invokes it.
-   * This is what keeps barrel files (hooks/index.ts re-exports) from
-   * spraying edges onto every screen that imports any hook.
+   * Screens a call is attributable to. Direct users of the call's file are
+   * found via name-resolved bindings (barrels skipped by construction). When
+   * the call has an anchor — the exported/returned function it is reachable
+   * through — only users that actually mention that name qualify; from those
+   * users, attribution recurses over THEIR users up to screens. A screen
+   * that never binds the hook can't receive its edges, no matter how many
+   * barrels sit in between.
    */
   attributeCall(
     file: ScannedFile,
@@ -546,40 +651,19 @@ class AttributionIndex {
     const own = this.screensByFile.get(file.fsPath);
     if (own?.length) return own;
 
-    let out: ScreenNode[];
-    if (!anchor) {
-      out = this.screensDeep(file.fsPath);
-    } else {
-      const memoKey = file.fsPath + '␟' + anchor;
-      const memoed = this.anchorMemo.get(memoKey);
-      if (memoed) {
-        out = memoed;
-      } else {
-        out = [];
-        // BFS upward carrying a "mentioned along this path" flag. A file may
-        // be revisited once to upgrade false → true (different paths).
-        const state = new Map<string, boolean>();
-        const queue: [string, boolean][] = [[file.fsPath, false]];
-        state.set(file.fsPath, false);
-        const re = this.wordRe(anchor);
-        while (queue.length) {
-          const [current, mentioned] = queue.shift()!;
-          for (const importer of this.importersOf.get(current) ?? []) {
-            const m = mentioned || re.test(this.textByPath.get(importer) ?? '');
-            const importerScreens = this.screensByFile.get(importer);
-            if (importerScreens?.length) {
-              if (m) for (const s of importerScreens) if (!out.includes(s)) out.push(s);
-              continue; // screens are endpoints
-            }
-            const prev = state.get(importer);
-            if (prev === undefined || (prev === false && m)) {
-              state.set(importer, m);
-              queue.push([importer, m]);
-            }
-          }
+    const depth = Math.max(1, config().get<number>('attributionDepth') ?? 2);
+    const memoKey = file.fsPath + '␟' + (anchor ?? '');
+    let out = this.anchorMemo.get(memoKey);
+    if (!out) {
+      out = [];
+      const re = anchor ? this.wordRe(anchor) : undefined;
+      for (const user of this.usersOf.get(file.fsPath) ?? []) {
+        if (re && !re.test(this.textByPath.get(user) ?? '')) continue;
+        for (const s of this.screensViaLimited(user, depth - 1)) {
+          if (!out.includes(s)) out.push(s);
         }
-        this.anchorMemo.set(memoKey, out);
       }
+      this.anchorMemo.set(memoKey, out);
     }
     if (out.length) return out;
 
@@ -622,6 +706,11 @@ function parseImports(text: string): ImportEntry[] {
       }
     }
   }
+  // Namespace imports: import * as ns from './x'
+  const nsRe = /import\s+\*\s+as\s+[\w$]+\s+from\s*["']([^"']+)["']/g;
+  while ((m = nsRe.exec(text))) {
+    out.push({ name: '*', spec: m[1] });
+  }
   // Re-exports (barrel files): export * from './x' / export { a, b } from './x'
   const reExportRe = /export\s+(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|\{([^}]*)\})\s*from\s*["']([^"']+)["']/g;
   while ((m = reExportRe.exec(text))) {
@@ -630,10 +719,10 @@ function parseImports(text: string): ImportEntry[] {
       for (const part of named.split(',')) {
         const asMatch = /([\w$]+)\s+as\s+([\w$]+)/.exec(part);
         const name = asMatch ? asMatch[2] : part.trim().replace(/^type\s+/, '');
-        if (name) out.push({ name, spec });
+        if (name) out.push({ name, spec, reExport: true });
       }
     } else {
-      out.push({ name: '*', spec });
+      out.push({ name: '*', spec, reExport: true });
     }
   }
   return out;

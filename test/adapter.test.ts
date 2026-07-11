@@ -84,6 +84,28 @@ import { ReactNavigationAdapter } from '../src/adapters/reactNavigation';
     console.log('FALSE POSITIVE: Setting attributed a useCheckout call via the barrel');
     fail++;
   }
+  // real-world regression (v0.3.1): multi-flow hook consumed through a
+  // viewModel bridge. startDistFlow's navigate must attribute ONLY to the
+  // screen whose chain mentions it (Ai via useAiBridge), never to a screen
+  // consuming a different flow of the same hook (Card via useOtherConsumer).
+  const distSources = graph.edges
+    .filter((e) => e.to === 'Profile' && e.file?.endsWith('useFlow.ts'))
+    .map((e) => e.from)
+    .sort();
+  if (JSON.stringify(distSources) !== JSON.stringify(['Ai'])) {
+    console.log(`WRONG SOURCES for useFlow startDistFlow: ${JSON.stringify(distSources)} (expected ['Ai'])`);
+    fail++;
+  }
+  const otherSources = graph.edges
+    .filter((e) => e.to === 'Inline' && e.file?.endsWith('useFlow.ts'))
+    .map((e) => e.from)
+    .sort();
+  // Deep chains (hook -> consumer-hook -> component -> screen = 3 hops) are
+  // beyond the default attribution depth of 2 — Deep must not appear.
+  if (JSON.stringify(otherSources) !== JSON.stringify(['Card'])) {
+    console.log(`WRONG SOURCES for useFlow startOtherFlow: ${JSON.stringify(otherSources)} (expected ['Card'], depth cap should exclude 'Deep')`);
+    fail++;
+  }
   // negative checks: JS built-ins must not produce nodes/edges
   if (graph.nodes.some((n) => n.id === 'name')) { console.log('FALSE POSITIVE: node "name"'); fail++; }
   if (graph.nodes.some((n) => n.id === 'something')) { console.log('FALSE POSITIVE: node "something"'); fail++; }
