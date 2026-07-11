@@ -1,4 +1,7 @@
+import * as fs from 'fs/promises';
 import * as https from 'https';
+import * as os from 'os';
+import * as path from 'path';
 import * as vscode from 'vscode';
 
 const REPO = 'DanishNasarudin/flow-lens';
@@ -10,6 +13,12 @@ interface Release {
   tag_name: string;
   html_url: string;
   assets: { name: string; browser_download_url: string }[];
+}
+
+let channel: vscode.OutputChannel | undefined;
+function log(msg: string): void {
+  channel ??= vscode.window.createOutputChannel('Flow Lens');
+  channel.appendLine(`[update] ${new Date().toISOString()} ${msg}`);
 }
 
 /**
@@ -33,27 +42,37 @@ export async function checkForUpdates(
   let release: Release;
   try {
     release = await getJson(`https://api.github.com/repos/${REPO}/releases/latest`);
-  } catch {
+  } catch (err) {
+    log(`release check failed: ${String(err)}`);
     return; // offline / rate limited — try again next interval
   }
 
   const latest = release.tag_name?.replace(/^v/, '');
   const current = context.extension.packageJSON.version as string;
-  if (!latest || !isNewer(latest, current)) return;
+  if (!latest || !isNewer(latest, current)) {
+    if (force) {
+      void vscode.window.showInformationMessage(`Flow Lens is up to date (v${current}).`);
+    }
+    return;
+  }
   if (!force && context.globalState.get<string>(SKIPPED_KEY) === latest) return;
 
   const asset = release.assets?.find((a) => a.name.endsWith('.vsix'));
-  if (!asset) return;
+  if (!asset) {
+    log(`v${latest} has no .vsix asset — skipping`);
+    return;
+  }
 
   if (mode === 'auto') {
     try {
-      await installVsix(context, asset.browser_download_url, latest);
+      await installVsix(asset.browser_download_url, latest);
       void vscode.window
         .showInformationMessage(`Flow Lens updated to v${latest}. Reload to apply.`, 'Reload')
         .then((pick) => {
           if (pick === 'Reload') void vscode.commands.executeCommand('workbench.action.reloadWindow');
         });
-    } catch {
+    } catch (err) {
+      log(`auto update failed: ${String(err)}`);
       // fall through to a prompt so the user can install manually
       void promptInstall(context, release, asset.browser_download_url, latest);
     }
@@ -77,12 +96,26 @@ async function promptInstall(
   );
   if (pick === 'Install & Reload') {
     try {
-      await installVsix(context, url, latest);
+      await installVsix(url, latest);
       await vscode.commands.executeCommand('workbench.action.reloadWindow');
     } catch (err) {
-      void vscode.window.showErrorMessage(
-        `Flow Lens: update failed (${String(err)}). Download the .vsix manually from GitHub Releases.`
+      log(`update failed: ${String(err)}`);
+      const vsixPath = lastDownloadedVsix;
+      const choice = await vscode.window.showErrorMessage(
+        `Flow Lens: update failed (${shortMessage(err)}).`,
+        ...(vsixPath ? ['Show Downloaded .vsix'] : []),
+        'Open Releases Page',
+        'Show Log'
       );
+      if (choice === 'Show Downloaded .vsix' && vsixPath) {
+        // Right-click the file → "Install Extension VSIX", or drag it onto the
+        // Extensions view.
+        void vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(vsixPath));
+      } else if (choice === 'Open Releases Page') {
+        void vscode.env.openExternal(vscode.Uri.parse(release.html_url));
+      } else if (choice === 'Show Log') {
+        channel?.show();
+      }
     }
   } else if (pick === 'Release Notes') {
     void vscode.env.openExternal(vscode.Uri.parse(release.html_url));
@@ -91,16 +124,48 @@ async function promptInstall(
   }
 }
 
-async function installVsix(
-  context: vscode.ExtensionContext,
-  url: string,
-  version: string
-): Promise<void> {
+let lastDownloadedVsix: string | undefined;
+
+async function installVsix(url: string, version: string): Promise<void> {
+  log(`downloading ${url}`);
   const bytes = await download(url);
-  await vscode.workspace.fs.createDirectory(context.globalStorageUri);
-  const target = vscode.Uri.joinPath(context.globalStorageUri, `flow-lens-${version}.vsix`);
-  await vscode.workspace.fs.writeFile(target, bytes);
-  await vscode.commands.executeCommand('workbench.extensions.installExtension', target);
+  log(`downloaded ${bytes.length} bytes`);
+
+  // A corporate proxy can return an HTML block page with HTTP 200 — make sure
+  // this is actually a zip (vsix) before handing it to VS Code.
+  if (bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+    throw new Error(
+      `downloaded file is not a valid .vsix (${bytes.length} bytes, magic ${Buffer.from(
+        bytes.slice(0, 4)
+      ).toString('hex')}) — a proxy may be intercepting the download`
+    );
+  }
+
+  // VS Code's extension-management service only reads plain local file: URIs
+  // ("No Servers" otherwise) — write to the OS temp dir with Node fs, never
+  // to extension storage, whose URI scheme varies by environment.
+  const dir = path.join(os.tmpdir(), 'flow-lens-updates');
+  await fs.mkdir(dir, { recursive: true });
+  const target = path.join(dir, `flow-lens-${version}.vsix`);
+  await fs.writeFile(target, bytes);
+  lastDownloadedVsix = target;
+  log(`wrote ${target}`);
+
+  const uri = vscode.Uri.file(target);
+  try {
+    await vscode.commands.executeCommand('workbench.extensions.installExtension', uri);
+    log(`installed v${version} via workbench.extensions.installExtension`);
+  } catch (err) {
+    log(`installExtension failed: ${String(err)} — trying installFromVSIX`);
+    // Same service underneath, but different argument handling; costs nothing.
+    await vscode.commands.executeCommand('workbench.extensions.command.installFromVSIX', [uri]);
+    log(`installed v${version} via installFromVSIX`);
+  }
+}
+
+function shortMessage(err: unknown): string {
+  const s = err instanceof Error ? err.message : String(err);
+  return s.length > 140 ? s.slice(0, 140) + '…' : s;
 }
 
 /** a > b for dotted numeric versions. */
@@ -119,8 +184,8 @@ function getJson<T = any>(url: string): Promise<T> {
   return request(url).then((buf) => JSON.parse(buf.toString('utf8')));
 }
 
-function download(url: string): Promise<Uint8Array> {
-  return request(url).then((buf) => new Uint8Array(buf));
+function download(url: string): Promise<Buffer> {
+  return request(url);
 }
 
 function request(url: string, redirects = 0): Promise<Buffer> {
@@ -135,7 +200,7 @@ function request(url: string, redirects = 0): Promise<Buffer> {
         }
         if (res.statusCode !== 200) {
           res.resume();
-          return reject(new Error(`HTTP ${res.statusCode}`));
+          return reject(new Error(`HTTP ${res.statusCode} for ${url}`));
         }
         const chunks: Buffer[] = [];
         res.on('data', (c) => chunks.push(c));
