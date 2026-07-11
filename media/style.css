@@ -269,6 +269,31 @@ body.has-graph .panel { display: flex; }
   stroke-width: 1.5;
 }
 
+/* edges touching the focused node */
+.edge.edge-focus {
+  stroke: var(--vscode-focusBorder, #3794ff);
+  opacity: 1;
+}
+.arrowhead-focus { stroke: var(--vscode-focusBorder, #3794ff); }
+.edge-label.label-focus { fill: var(--vscode-focusBorder, #3794ff); }
+
+/* multi-selection: edges between selected nodes pop, everything else dims */
+.edge.edge-selected {
+  stroke: var(--vscode-charts-orange, #e8a33d);
+  stroke-width: 2;
+  opacity: 1;
+}
+.arrowhead-selected { stroke: var(--vscode-charts-orange, #e8a33d); }
+.edge-label.label-selected { fill: var(--vscode-charts-orange, #e8a33d); }
+.node.selected .node-box {
+  stroke: var(--vscode-charts-orange, #e8a33d);
+  stroke-width: 2.4;
+}
+
+.edge.edge-dim { opacity: 0.12; }
+.arrowhead-dim { opacity: 0.12; }
+.edge-label.label-dim { opacity: 0.15; }
+
 .edge-label {
   fill: var(--vscode-descriptionForeground, var(--vscode-editor-foreground));
   font-family: var(--vscode-editor-font-family, monospace);

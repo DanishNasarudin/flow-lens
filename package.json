@@ -2,7 +2,7 @@
   "name": "flow-lens",
   "displayName": "Flow Lens",
   "description": "Find All Flows — visualize screen navigation graphs (React Navigation and beyond) as an expandable node diagram.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "DanishNasarudin",
   "license": "MIT",
   "icon": "assets/icon.png",
@@ -143,6 +143,11 @@
           ],
           "default": "prompt",
           "markdownDescription": "Flow Lens is distributed via GitHub Releases, so VS Code cannot auto-update it. `prompt`: notify when a new version is available. `auto`: download and install updates silently, then offer a reload. `off`: never check."
+        },
+        "flowLens.focusedEdges": {
+          "type": "boolean",
+          "default": true,
+          "description": "Only draw arrows that touch the focused node. Turn off to see every connection between visible nodes. Shift+click nodes to reveal the connections between a selection regardless of this setting."
         },
         "flowLens.focusMode": {
           "type": "boolean",

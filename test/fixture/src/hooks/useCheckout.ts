@@ -2,5 +2,7 @@ import { useNavigation } from '@react-navigation/native';
 
 export function useCheckout() {
   const navigation = useNavigation();
-  return () => navigation.push('Payment');
+  const goPayment = () => navigation.push('Payment');
+  const goProfile = () => navigation.push('Profile');
+  return { goPayment, goProfile };
 }

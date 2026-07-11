@@ -29,9 +29,12 @@
   let autoArrange = true;
   let orientation = 'horizontal';
   let focusMode = false;
+  let focusedEdgesOnly = true;
   let spacing = 1;
   let backLabels = new Set(['goBack', 'pop', 'popToTop', 'popTo']);
   let activeIds = new Set();
+  /** Multi-selected node ids (shift+click) for connection reveal. */
+  let selection = new Set();
   let uiState = 'empty';
 
   /** id -> level (centre = 0, forward grows right/down, back grows left/up) */
@@ -94,6 +97,7 @@
     levels = new Map([[target, 0]]);
     visible = new Set([target]);
     expanded = new Set();
+    selection = new Set();
     focusId = target;
     expand(target);
     layout();
@@ -296,11 +300,16 @@
     svg.innerHTML = '';
     placedSegs = [];
     const defs = el('defs', {}, svg);
-    const marker = el('marker', {
-      id: 'arrow', viewBox: '0 0 10 10', refX: 9, refY: 5,
-      markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse',
-    }, defs);
-    el('path', { d: 'M 0 1 L 9 5 L 0 9', class: 'arrowhead' }, marker);
+    for (const variant of ['', 'focus', 'selected', 'dim']) {
+      const marker = el('marker', {
+        id: 'arrow' + (variant ? '-' + variant : ''), viewBox: '0 0 10 10', refX: 9, refY: 5,
+        markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse',
+      }, defs);
+      el('path', {
+        d: 'M 0 1 L 9 5 L 0 9',
+        class: 'arrowhead' + (variant ? ' arrowhead-' + variant : ''),
+      }, marker);
+    }
 
     const g = el('g', { id: 'world' }, svg);
     applyView(g);
@@ -336,6 +345,17 @@
     const s = pos.get(e.from);
     const t = pos.get(e.to);
     if (!s || !t) return;
+
+    // Edge visibility & emphasis:
+    //  - "Focused arrows only" hides edges not touching the focus node
+    //  - a multi-selection (≥2 nodes) reveals edges between selected nodes in
+    //    an accent colour and dims everything else
+    const touchesFocus = e.from === focusId || e.to === focusId;
+    const bothSelected = selection.size >= 2 && selection.has(e.from) && selection.has(e.to);
+    if (focusedEdgesOnly && !touchesFocus && !bothSelected) return;
+    let variant = '';
+    if (selection.size >= 2) variant = bothSelected ? 'selected' : 'dim';
+    else if (touchesFocus) variant = 'focus';
 
     const horiz = orientation === 'horizontal';
     const fan = (index - (siblings - 1) / 2) * 16; // fan for parallel edges
@@ -398,10 +418,16 @@
       mid = cubicMid(p0, c1, c2, p1);
     }
 
-    const cls = 'edge' + (e.synthetic ? ' synthetic' : '');
-    el('path', { d, class: cls, 'marker-end': 'url(#arrow)' }, parent);
+    const cls =
+      'edge' + (e.synthetic ? ' synthetic' : '') + (variant ? ' edge-' + variant : '');
+    const markerId = 'arrow' + (variant ? '-' + variant : '');
+    el('path', { d, class: cls, 'marker-end': `url(#${markerId})` }, parent);
 
-    const attrs = { x: mid.x, y: mid.y - 6, class: 'edge-label' };
+    const attrs = {
+      x: mid.x,
+      y: mid.y - 6,
+      class: 'edge-label' + (variant ? ' label-' + variant : ''),
+    };
     if (e.file) {
       attrs.class += ' clickable';
       attrs['data-file'] = e.file;
@@ -509,6 +535,7 @@
         'node' +
         (id === focusId ? ' root' : '') +
         (activeIds.has(id) ? ' active' : '') +
+        (selection.has(id) ? ' selected' : '') +
         (meta.pseudo ? ' pseudo' : '') +
         (unresolved ? ' unresolved' : '') +
         (hidden > 0 ? ' expandable' : ''),
@@ -535,7 +562,7 @@
         ? '\n⚠ no screen registration found for this navigation target —\nif it is a real screen, add a flowLens.screenPatterns entry'
         : '') +
       (hidden > 0 ? `\n${hidden} hidden connection${hidden > 1 ? 's' : ''} — click to expand` : '') +
-      (meta.file ? '\ndrag to move · ⌘/ctrl+click to open file' : '\ndrag to move');
+      (meta.file ? '\ndrag to move · ⇧+click to select · ⌘/ctrl+click to open file' : '\ndrag to move · ⇧+click to select');
   }
 
   function setActive(ids) {
@@ -633,6 +660,14 @@
     if (nodeEl) {
       const id = nodeEl.getAttribute('data-id');
       const meta = nodeById.get(id) || {};
+      if (ev.shiftKey) {
+        // multi-select: reveal connections between selected nodes.
+        // No re-arrangement — selection is purely a rendering overlay.
+        if (selection.has(id)) selection.delete(id);
+        else selection.add(id);
+        render();
+        return;
+      }
       if ((ev.metaKey || ev.ctrlKey) && meta.file) {
         setActive([id]); // optimistic; the extension confirms via 'active'
         vscode.postMessage({ type: 'open', file: meta.file });
@@ -645,6 +680,9 @@
         // rest of the graph moves around it.
         const before = pos.get(id);
         focusId = id;
+        // Sticky highlight: the expanded node keeps the blue outline until
+        // the user switches to a different active file.
+        activeIds = new Set([id]);
         expand(id);
         layout();
         const after = pos.get(id);
@@ -663,10 +701,23 @@
         file: labelEl.getAttribute('data-file'),
         line: Number(labelEl.getAttribute('data-line')) || 0,
       });
+      return;
+    }
+    // plain click on empty canvas clears the multi-selection
+    if (selection.size) {
+      selection = new Set();
+      render();
     }
   }
   svg.addEventListener('pointerup', endPointer);
   svg.addEventListener('pointercancel', endPointer);
+
+  window.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && selection.size) {
+      selection = new Set();
+      render();
+    }
+  });
 
   svg.addEventListener('wheel', (ev) => {
     ev.preventDefault();
@@ -806,6 +857,7 @@
     }
     /** @type {HTMLInputElement} */ (byId('optArcs')).checked = crossingArcs;
     /** @type {HTMLInputElement} */ (byId('optAuto')).checked = autoArrange;
+    /** @type {HTMLInputElement} */ (byId('optFocusEdges')).checked = focusedEdgesOnly;
     byId('focusBtn').classList.toggle('on', focusMode);
   }
 
@@ -830,6 +882,11 @@
   byId('optArcs').addEventListener('change', (ev) => {
     crossingArcs = /** @type {HTMLInputElement} */ (ev.target).checked;
     persist('crossingArcs', crossingArcs);
+    render();
+  });
+  byId('optFocusEdges').addEventListener('change', (ev) => {
+    focusedEdgesOnly = /** @type {HTMLInputElement} */ (ev.target).checked;
+    persist('focusedEdges', focusedEdgesOnly);
     render();
   });
   byId('optAuto').addEventListener('change', (ev) => {
@@ -880,6 +937,7 @@
     if (typeof settings.crossingArcs === 'boolean') crossingArcs = settings.crossingArcs;
     if (typeof settings.autoArrange === 'boolean') autoArrange = settings.autoArrange;
     if (typeof settings.focusMode === 'boolean') focusMode = settings.focusMode;
+    if (typeof settings.focusedEdges === 'boolean') focusedEdgesOnly = settings.focusedEdges;
     if (settings.orientation) orientation = settings.orientation;
     if (Array.isArray(settings.backFunctions)) {
       backLabels = new Set([...settings.backFunctions, 'popTo']);

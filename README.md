@@ -27,13 +27,14 @@ Flow Lens is distributed via **GitHub Releases** (not the marketplace):
 
 | Interaction | Effect |
 | --- | --- |
-| **Click** a node with a numbered badge | Expand its hidden connections (the node stays put; the graph re-arranges around it) |
+| **Click** a node with a numbered badge | Expand its hidden connections (the node stays put; the graph re-arranges around it and it keeps a blue highlight until you switch files) |
+| **⇧+click** nodes | Multi-select: connections **between** selected nodes light up orange, everything else dims. Click empty canvas or press Esc to clear. |
 | **Drag** a node | Reposition it — pinned through later expansions |
 | **⌘/Ctrl+click** a node | Open the screen file in your original editor group |
 | **Click** an arrow label | Jump to the exact navigation call site |
 | **Scroll / drag canvas** | Zoom / pan |
 
-The graph tracks your editor: the screen whose file (or imported component file) is active gets a blue outline.
+By default only arrows touching the focused node are drawn (**Focused arrows only** in the View ▾ menu — turn it off for the big picture; arrows touching the focus are highlighted blue either way). The graph also tracks your editor: the screen whose file (or any transitively imported component file) is active gets a blue outline.
 
 ### Floating panels
 

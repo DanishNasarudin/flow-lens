@@ -5,7 +5,8 @@ import { useCheckout } from '../hooks/useCheckout';
 
 export default function HomeScreen() {
   const navigation = useNavigation();
-  useCheckout();
+  const { goPayment } = useCheckout();
+  goPayment();
   return (
     <View>
       <Button title="Pay" onPress={() => navigation.navigate('Payment')} />

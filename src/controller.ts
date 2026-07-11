@@ -10,7 +10,14 @@ type WebviewMessage =
   | { type: 'findFlowsFromActiveEditor' };
 
 /** Settings the webview may persist back through setSetting. */
-const WEBVIEW_SETTINGS = new Set(['arrowStyle', 'crossingArcs', 'autoArrange', 'orientation', 'focusMode']);
+const WEBVIEW_SETTINGS = new Set([
+  'arrowStyle',
+  'crossingArcs',
+  'autoArrange',
+  'orientation',
+  'focusMode',
+  'focusedEdges',
+]);
 
 /**
  * Owns the scanned graph and broadcasts it to every attached webview surface
@@ -168,6 +175,7 @@ export class FlowController {
       autoArrange: cfg.get<boolean>('autoArrange') ?? true,
       orientation: cfg.get<string>('orientation') ?? 'horizontal',
       focusMode: cfg.get<boolean>('focusMode') ?? false,
+      focusedEdges: cfg.get<boolean>('focusedEdges') ?? true,
       backFunctions: cfg.get<string[]>('backFunctions') ?? ['goBack', 'pop', 'popToTop'],
     };
   }

@@ -49,6 +49,7 @@ export function graphHtml(webview: vscode.Webview, extensionUri: vscode.Uri): st
     </div>
     <label class="check"><input type="checkbox" id="optArcs" /> Crossing arcs</label>
     <label class="check"><input type="checkbox" id="optAuto" /> Auto-arrange</label>
+    <label class="check" title="Only draw arrows touching the focused node (⇧+click nodes to reveal connections between them)"><input type="checkbox" id="optFocusEdges" /> Focused arrows only</label>
     <div class="menu-label">Layout</div>
     <div class="seg" id="segOrient">
       <button data-v="horizontal">Horizontal</button><button data-v="vertical">Vertical</button>

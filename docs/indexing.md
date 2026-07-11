@@ -70,12 +70,31 @@ your graph.
 
 ### Attribution — whose edge is it?
 
-A call site is attributed to a screen by:
+Attribution works the way a language server resolves project structure: the
+**full reverse import graph** over all scanned files is built once per scan
+(one regex pass per file), and "which screens own this file" is a **memoized,
+cycle-safe upward traversal** — components nested arbitrarily deep resolve to
+their screens at O(files + imports) total cost, with no depth limit.
 
 1. The file **is** a screen's component file → that screen.
-2. The file is **directly imported by** a screen file (hooks, sub-components)
-   → the importing screen(s).
-3. Otherwise a dashed *pseudo-node* named `(filename)` — visible, not dropped.
+2. Otherwise, walk the reverse import graph upward until screen files are
+   reached (hooks, sub-components, sub-sub-components, …).
+3. Nothing reachable → a dashed *pseudo-node* named `(filename)` — visible,
+   not dropped.
+
+**Shared-hook precision.** A hook can export several navigation functions
+while a screen uses only one. Each call is tagged with its nearest enclosing
+function name (`const goPayment = () => navigation.push('Payment')` →
+`goPayment`). A direct importer that references *other* nav-function names
+from that file but **not this one** is selectively importing — it does not
+receive this call's edge. An importer that references none of them (typical
+for deep component chains, where inner handler names never cross file
+boundaries) attributes normally. Functions nobody uses fall to the
+pseudo-node rather than producing false edges.
+
+The same reverse graph powers the **active-file highlight**: `fileScreens`
+maps every file to its owning screens, so opening a deeply nested component
+still highlights the right screen node.
 
 ## Stage 3 — synthesized back edges
 

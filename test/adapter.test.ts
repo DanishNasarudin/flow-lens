@@ -53,6 +53,18 @@ import { ReactNavigationAdapter } from '../src/adapters/reactNavigation';
     console.log(`WRONG FILE for MyFlow: ${myFlow.file}`);
     fail++;
   }
+  // hook precision: Home destructures only goPayment — goProfile's push must
+  // NOT be attributed to Home
+  if (graph.edges.some((e) => e.from === 'Home' && e.to === 'Profile' && e.label === 'push')) {
+    console.log('FALSE POSITIVE: Home -push-> Profile (unused hook function attributed)');
+    fail++;
+  }
+  // deep highlight map: PayButton.tsx should map to the Payment screen
+  const payButtonEntry = Object.entries(graph.fileScreens ?? {}).find(([f]) => f.endsWith('PayButton.tsx'));
+  if (!payButtonEntry || !payButtonEntry[1].includes('Payment')) {
+    console.log('MISSING fileScreens mapping for deep component PayButton.tsx -> Payment');
+    fail++;
+  }
   // negative checks: JS built-ins must not produce nodes/edges
   if (graph.nodes.some((n) => n.id === 'name')) { console.log('FALSE POSITIVE: node "name"'); fail++; }
   if (graph.nodes.some((n) => n.id === 'something')) { console.log('FALSE POSITIVE: node "something"'); fail++; }

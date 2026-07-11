@@ -14,6 +14,27 @@ interface ImportEntry {
   spec: string;
 }
 
+interface NavCall {
+  receiver?: string;
+  fn: string;
+  stringTarget?: string;
+  identTarget?: string;
+  index: number;
+}
+
+interface BackCall {
+  receiver?: string;
+  fn: string;
+  index: number;
+}
+
+interface FileCalls {
+  nav: NavCall[];
+  back: BackCall[];
+  /** Names of the functions enclosing nav/back calls in this file. */
+  navNames: Set<string>;
+}
+
 const RESOLVE_EXTENSIONS = ['.tsx', '.ts', '.jsx', '.js'];
 
 /** Receivers that look like a navigation object: navigation, nav, rootNavigator, router… */
@@ -31,6 +52,10 @@ function config() {
  *  - `flowLens.navigationFunctions` — calls with a target screen as first arg
  *  - `flowLens.backFunctions`       — targetless back calls (edges synthesized)
  *  - `flowLens.screenPatterns`      — extra screen-registration regexes
+ *
+ * Attribution works like a language server's project graph: the full reverse
+ * import graph is built once per scan, and "which screen owns this file" is a
+ * memoized upward traversal — any nesting depth, cycle-safe, O(files+imports).
  */
 export class ReactNavigationAdapter implements NavigationAdapter {
   readonly id = 'react-navigation';
@@ -60,18 +85,16 @@ export class ReactNavigationAdapter implements NavigationAdapter {
       screensByFile.set(s.file, list);
     }
 
-    // One level of import attribution: helper file -> screen files importing it.
-    const importedBy = this.buildImportAttribution(files, screensByFile, allPaths);
+    const attribution = new AttributionIndex(files, screensByFile, allPaths);
+    const callIndex = this.collectCallSites(files, attribution);
 
-    const edges = this.collectEdges(files, screens, screensByFile, importedBy);
-    this.synthesizeBackEdges(files, screens, screensByFile, importedBy, edges);
+    const edges = this.collectEdges(files, screens, callIndex, attribution);
+    this.synthesizeBackEdges(files, screens, callIndex, attribution, edges);
 
     const fileScreens: Record<string, string[]> = {};
-    for (const [file, list] of screensByFile) {
-      fileScreens[file] = [...new Set(list.map((s) => s.id))];
-    }
-    for (const [file, list] of importedBy) {
-      fileScreens[file] ??= [...new Set(list.map((s) => s.id))];
+    for (const file of files) {
+      const owners = attribution.screensDeep(file.fsPath);
+      if (owners.length) fileScreens[file.fsPath] = [...new Set(owners.map((s) => s.id))];
     }
 
     return { nodes: [...screens.values()], edges: dedupeEdges(edges), fileScreens };
@@ -103,9 +126,7 @@ export class ReactNavigationAdapter implements NavigationAdapter {
       const range = doc.getWordRangeAtPosition(pos);
       if (range) {
         const word = doc.getText(range);
-        const hit = graph.nodes.find(
-          (n) => n.id === word || n.componentName === word
-        );
+        const hit = graph.nodes.find((n) => n.id === word || n.componentName === word);
         if (hit) return hit.id;
       }
     }
@@ -225,46 +246,61 @@ export class ReactNavigationAdapter implements NavigationAdapter {
     return hit?.fsPath;
   }
 
-  // ── attribution: call-site file → owning screen(s) ─────────────────────
+  // ── call-site collection ─────────────────────────────────────────────────
 
-  private buildImportAttribution(
+  private collectCallSites(
     files: ScannedFile[],
-    screensByFile: Map<string, ScreenNode[]>,
-    allPaths: Set<string>
-  ): Map<string, ScreenNode[]> {
-    const importedBy = new Map<string, ScreenNode[]>();
-    for (const [screenFile, screens] of screensByFile) {
-      const file = files.find((f) => f.fsPath === screenFile);
-      if (!file) continue;
-      for (const imp of parseImports(file.text)) {
-        const resolved = resolveModule(imp, file.fsPath, allPaths);
-        if (!resolved) continue;
-        const list = importedBy.get(resolved) ?? [];
-        for (const s of screens) if (!list.includes(s)) list.push(s);
-        importedBy.set(resolved, list);
+    attribution: AttributionIndex
+  ): Map<string, FileCalls> {
+    const navFns = config().get<string[]>('navigationFunctions') ?? [];
+    const backFns = config().get<string[]>('backFunctions') ?? [];
+    const out = new Map<string, FileCalls>();
+    if (!navFns.length && !backFns.length) return out;
+
+    const navRe = navFns.length
+      ? new RegExp(
+          // navigation.navigate('Home' | navigate(Routes.Home | push('Home'
+          `(?:([A-Za-z_$][\\w$]*)\\s*\\.\\s*)?\\b(${navFns.map(escapeRe).join('|')})\\s*\\(\\s*(?:["'\`]([\\w./:-]+)["'\`]|([A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*))`,
+          'g'
+        )
+      : undefined;
+    const backRe = backFns.length
+      ? new RegExp(
+          `(?:([A-Za-z_$][\\w$]*)\\s*\\.\\s*)?\\b(${backFns.map(escapeRe).join('|')})\\s*\\(`,
+          'g'
+        )
+      : undefined;
+
+    for (const file of files) {
+      const calls: FileCalls = { nav: [], back: [], navNames: new Set() };
+      let m: RegExpExecArray | null;
+      if (navRe) {
+        navRe.lastIndex = 0;
+        while ((m = navRe.exec(file.text))) {
+          calls.nav.push({
+            receiver: m[1],
+            fn: m[2],
+            stringTarget: m[3],
+            identTarget: m[4],
+            index: m.index,
+          });
+        }
+      }
+      if (backRe) {
+        backRe.lastIndex = 0;
+        while ((m = backRe.exec(file.text))) {
+          calls.back.push({ receiver: m[1], fn: m[2], index: m.index });
+        }
+      }
+      if (calls.nav.length || calls.back.length) {
+        for (const c of [...calls.nav, ...calls.back]) {
+          const name = attribution.enclosingName(file, c.index);
+          if (name) calls.navNames.add(name);
+        }
+        out.set(file.fsPath, calls);
       }
     }
-    return importedBy;
-  }
-
-  private attributeFile(
-    file: ScannedFile,
-    screens: Map<string, ScreenNode>,
-    screensByFile: Map<string, ScreenNode[]>,
-    importedBy: Map<string, ScreenNode[]>
-  ): ScreenNode[] {
-    const own = screensByFile.get(file.fsPath);
-    if (own?.length) return own;
-    const importers = importedBy.get(file.fsPath);
-    if (importers?.length) return importers;
-    // Unattributable call site: surface it as a pseudo-node rather than
-    // silently dropping the edge.
-    const id = `(${path.basename(file.fsPath)})`;
-    const existing = screens.get(id);
-    if (existing) return [existing];
-    const pseudo: ScreenNode = { id, file: file.fsPath, pseudo: true };
-    screens.set(id, pseudo);
-    return [pseudo];
+    return out;
   }
 
   // ── edge collection ─────────────────────────────────────────────────────
@@ -272,51 +308,41 @@ export class ReactNavigationAdapter implements NavigationAdapter {
   private collectEdges(
     files: ScannedFile[],
     screens: Map<string, ScreenNode>,
-    screensByFile: Map<string, ScreenNode[]>,
-    importedBy: Map<string, ScreenNode[]>
+    callIndex: Map<string, FileCalls>,
+    attribution: AttributionIndex
   ): FlowEdge[] {
-    const navFns = config().get<string[]>('navigationFunctions') ?? [];
-    if (!navFns.length) return [];
     const strict = new Set(config().get<string[]>('strictNavigationFunctions') ?? []);
-    const fnAlt = navFns.map(escapeRe).join('|');
-    // navigation.navigate('Home' | navigate(Routes.Home | push('Home'
-    const callRe = new RegExp(
-      `(?:([A-Za-z_$][\\w$]*)\\s*\\.\\s*)?\\b(${fnAlt})\\s*\\(\\s*(?:["'\`]([\\w./:-]+)["'\`]|([A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*))`,
-      'g'
-    );
-
     const edges: FlowEdge[] = [];
+
     for (const file of files) {
-      let m: RegExpExecArray | null;
-      callRe.lastIndex = 0;
-      let sources: ScreenNode[] | undefined;
-      while ((m = callRe.exec(file.text))) {
-        const [, receiver, fn, stringTarget, identTarget] = m;
-        let target: string | undefined = stringTarget;
-        if (!target && identTarget) {
-          target = this.resolveIdentifierTarget(identTarget, screens);
+      const calls = callIndex.get(file.fsPath);
+      if (!calls) continue;
+      for (const call of calls.nav) {
+        let target = call.stringTarget;
+        if (!target && call.identTarget) {
+          target = this.resolveIdentifierTarget(call.identTarget, screens);
           if (!target) continue; // e.g. navigate(someVariable) — can't resolve
         }
         if (!target) continue;
 
         // Nested navigator: navigate('RootStack', { screen: 'Profile' })
-        const tail = file.text.slice(m.index, m.index + 300);
+        const tail = file.text.slice(call.index, call.index + 300);
         const nested = /\bscreen\s*:\s*["'`]([\w./:-]+)["'`]/.exec(tail)?.[1];
 
         // Generic JS names (array.push, string.replace, array.pop) only count
         // as navigation with a nav-like receiver or a known screen target.
-        if (strict.has(fn)) {
-          const navReceiver = receiver !== undefined && NAV_RECEIVER_RE.test(receiver);
+        if (strict.has(call.fn)) {
+          const navReceiver = call.receiver !== undefined && NAV_RECEIVER_RE.test(call.receiver);
           if (!navReceiver && !screens.has(target) && !nested) continue;
         }
         if (nested) target = nested;
 
-        sources ??= this.attributeFile(file, screens, screensByFile, importedBy);
+        const sources = attribution.attributeCall(file, call.index, calls.navNames, screens);
         if (!screens.has(target)) screens.set(target, { id: target });
-        const line = lineOf(file.text, m.index);
+        const line = lineOf(file.text, call.index);
         for (const src of sources) {
           if (src.id === target) continue;
-          edges.push({ from: src.id, to: target, label: fn, file: file.fsPath, line });
+          edges.push({ from: src.id, to: target, label: call.fn, file: file.fsPath, line });
         }
       }
     }
@@ -344,17 +370,11 @@ export class ReactNavigationAdapter implements NavigationAdapter {
   private synthesizeBackEdges(
     files: ScannedFile[],
     screens: Map<string, ScreenNode>,
-    screensByFile: Map<string, ScreenNode[]>,
-    importedBy: Map<string, ScreenNode[]>,
+    callIndex: Map<string, FileCalls>,
+    attribution: AttributionIndex,
     edges: FlowEdge[]
   ): void {
-    const backFns = config().get<string[]>('backFunctions') ?? [];
-    if (!backFns.length) return;
     const strict = new Set(config().get<string[]>('strictNavigationFunctions') ?? []);
-    const backRe = new RegExp(
-      `(?:([A-Za-z_$][\\w$]*)\\s*\\.\\s*)?\\b(${backFns.map(escapeRe).join('|')})\\s*\\(`,
-      'g'
-    );
 
     const incoming = new Map<string, Set<string>>();
     for (const e of edges) {
@@ -364,22 +384,25 @@ export class ReactNavigationAdapter implements NavigationAdapter {
     }
 
     for (const file of files) {
-      let m: RegExpExecArray | null;
-      backRe.lastIndex = 0;
-      let sources: ScreenNode[] | undefined;
-      while ((m = backRe.exec(file.text))) {
-        const [, receiver, fn] = m;
+      const calls = callIndex.get(file.fsPath);
+      if (!calls) continue;
+      for (const call of calls.back) {
         // array.pop() is everywhere — require a nav-like receiver for generic names.
-        if (strict.has(fn) && !(receiver !== undefined && NAV_RECEIVER_RE.test(receiver))) continue;
-        sources ??= this.attributeFile(file, screens, screensByFile, importedBy);
-        const line = lineOf(file.text, m.index);
+        if (
+          strict.has(call.fn) &&
+          !(call.receiver !== undefined && NAV_RECEIVER_RE.test(call.receiver))
+        ) {
+          continue;
+        }
+        const sources = attribution.attributeCall(file, call.index, calls.navNames, screens);
+        const line = lineOf(file.text, call.index);
         for (const src of sources) {
           for (const parent of incoming.get(src.id) ?? []) {
             if (parent === src.id) continue;
             edges.push({
               from: src.id,
               to: parent,
-              label: fn,
+              label: call.fn,
               file: file.fsPath,
               line,
               synthetic: true,
@@ -388,6 +411,136 @@ export class ReactNavigationAdapter implements NavigationAdapter {
         }
       }
     }
+  }
+}
+
+// ── attribution index ───────────────────────────────────────────────────────
+
+/**
+ * Module-graph attribution, built once per scan:
+ *
+ * - `importersOf` is the reverse import graph over ALL scanned files.
+ * - `screensDeep(file)` answers "which screens (transitively) import this
+ *   file" via memoized upward traversal — this is how the active-file
+ *   highlight follows components nested arbitrarily deep.
+ * - `attributeCall` adds one precision heuristic for shared hooks: each nav
+ *   call is tagged with its nearest enclosing function name. An importer that
+ *   references OTHER nav-function names from the file but not this one is
+ *   selectively importing — it doesn't get this call's edge. An importer that
+ *   references none of them (deep component chains, where names never cross
+ *   file boundaries) attributes normally.
+ */
+class AttributionIndex {
+  private readonly textByPath = new Map<string, string>();
+  private readonly importersOf = new Map<string, Set<string>>();
+  private readonly deepMemo = new Map<string, ScreenNode[]>();
+  private readonly declsCache = new Map<string, { name: string; index: number }[]>();
+  private readonly wordReCache = new Map<string, RegExp>();
+
+  constructor(
+    files: ScannedFile[],
+    private readonly screensByFile: Map<string, ScreenNode[]>,
+    allPaths: Set<string>
+  ) {
+    for (const f of files) this.textByPath.set(f.fsPath, f.text);
+    for (const f of files) {
+      for (const imp of parseImports(f.text)) {
+        const resolved = resolveModule(imp, f.fsPath, allPaths);
+        if (!resolved || resolved === f.fsPath) continue;
+        const set = this.importersOf.get(resolved) ?? new Set();
+        set.add(f.fsPath);
+        this.importersOf.set(resolved, set);
+      }
+    }
+  }
+
+  /** Screens that (transitively) import this file. Memoized, cycle-safe. */
+  screensDeep(fsPath: string, stack = new Set<string>()): ScreenNode[] {
+    const own = this.screensByFile.get(fsPath);
+    if (own?.length) return own;
+    const memoed = this.deepMemo.get(fsPath);
+    if (memoed) return memoed;
+    if (stack.has(fsPath)) return [];
+    stack.add(fsPath);
+    const out: ScreenNode[] = [];
+    for (const importer of this.importersOf.get(fsPath) ?? []) {
+      for (const s of this.screensDeep(importer, stack)) {
+        if (!out.includes(s)) out.push(s);
+      }
+    }
+    stack.delete(fsPath);
+    this.deepMemo.set(fsPath, out);
+    return out;
+  }
+
+  /** Nearest function/const/property declaration name preceding `index`. */
+  enclosingName(file: ScannedFile, index: number): string | undefined {
+    let decls = this.declsCache.get(file.fsPath);
+    if (!decls) {
+      decls = [];
+      const declRe =
+        /(?:\bfunction\s+([A-Za-z_$][\w$]*)|\bconst\s+([A-Za-z_$][\w$]*)\s*=|\b([A-Za-z_$][\w$]*)\s*:\s*(?:async\s*)?\()/g;
+      let m: RegExpExecArray | null;
+      while ((m = declRe.exec(file.text))) {
+        decls.push({ name: m[1] ?? m[2] ?? m[3], index: m.index });
+      }
+      this.declsCache.set(file.fsPath, decls);
+    }
+    let best: string | undefined;
+    for (const d of decls) {
+      if (d.index >= index) break;
+      best = d.name;
+    }
+    return best;
+  }
+
+  attributeCall(
+    file: ScannedFile,
+    callIndex: number,
+    navNamesInFile: Set<string>,
+    screens: Map<string, ScreenNode>
+  ): ScreenNode[] {
+    const own = this.screensByFile.get(file.fsPath);
+    if (own?.length) return own;
+
+    const name = this.enclosingName(file, callIndex);
+    const out: ScreenNode[] = [];
+    for (const importer of this.importersOf.get(file.fsPath) ?? []) {
+      const text = this.textByPath.get(importer) ?? '';
+      if (name && !this.wordRe(name).test(text)) {
+        // Importer never mentions this function. If it mentions one of the
+        // file's OTHER nav functions, it is selectively importing — skip it.
+        let mentionsOther = false;
+        for (const other of navNamesInFile) {
+          if (other !== name && this.wordRe(other).test(text)) {
+            mentionsOther = true;
+            break;
+          }
+        }
+        if (mentionsOther) continue;
+      }
+      const owners = this.screensByFile.get(importer) ?? this.screensDeep(importer);
+      for (const s of owners) if (!out.includes(s)) out.push(s);
+    }
+    if (out.length) return out;
+
+    // Unattributable call site: surface it as a pseudo-node rather than
+    // silently dropping the edge.
+    const id = `(${path.basename(file.fsPath)})`;
+    const existing = screens.get(id);
+    if (existing) return [existing];
+    const pseudo: ScreenNode = { id, file: file.fsPath, pseudo: true };
+    screens.set(id, pseudo);
+    return [pseudo];
+  }
+
+  private wordRe(name: string): RegExp {
+    let re = this.wordReCache.get(name);
+    if (!re) {
+      re = new RegExp(`\\b${escapeRe(name)}\\b`);
+      this.wordReCache.set(name, re);
+    }
+    return re;
   }
 }
 
